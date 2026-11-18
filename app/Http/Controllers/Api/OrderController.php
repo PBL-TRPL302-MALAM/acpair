@@ -1,0 +1,363 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+
+class OrderController extends Controller
+{
+    public function available(): JsonResponse
+    {
+        $orders = DB::table('orders')
+            ->join('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
+            ->join('layanan', 'orders.layanan_id', '=', 'layanan.id')
+            ->leftJoin('unit_ac', 'orders.unit_ac_id', '=', 'unit_ac.id')
+            ->select(
+                'orders.id',
+                'orders.pelanggan_id',
+                'orders.teknisi_id',
+                'orders.unit_ac_id',
+                'orders.layanan_id',
+                'orders.lokasi_lat',
+                'orders.lokasi_lng',
+                'orders.alamat_detail',
+                'orders.jadwal',
+                'orders.status',
+                'orders.metode_pembayaran',
+                'orders.biaya_utama',
+                'orders.biaya_tambahan_total',
+                'orders.biaya_final',
+                'orders.created_at',
+                'pelanggan.nama as nama_pelanggan',
+                'pelanggan.no_telepon as no_telepon_pelanggan',
+                'layanan.nama_layanan',
+                'layanan.harga as harga_layanan',
+                'unit_ac.jenis_ac',
+                'unit_ac.merek',
+                'unit_ac.kapasitas_pk'
+            )
+            ->where('orders.status', 'menunggu_teknisi')
+            ->orderByDesc('orders.id')
+            ->get()
+            ->map(function (object $order): object {
+                return $this->attachEstimasiBiaya($order);
+            });
+
+        return response()->json([
+            'success' => true,
+            'data' => $orders,
+        ]);
+    }
+
+    public function store(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'pelanggan_id' => ['required', 'integer', 'exists:pelanggan,id'],
+            'layanan_id' => ['required', 'integer', 'exists:layanan,id'],
+            'unit_ac_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('unit_ac', 'id')->where(
+                    fn ($query) => $query->where('pelanggan_id', $request->input('pelanggan_id'))
+                ),
+            ],
+            'lokasi_lat' => ['required', 'numeric', 'between:-90,90'],
+            'lokasi_lng' => ['required', 'numeric', 'between:-180,180'],
+            'alamat_detail' => ['required', 'string'],
+            'jadwal' => ['required', 'date'],
+            'metode_pembayaran' => ['nullable', 'string', 'max:20'],
+        ]);
+
+        $layanan = DB::table('layanan')
+            ->select('id', 'nama_layanan', 'harga')
+            ->where('id', $validated['layanan_id'])
+            ->first();
+
+        if (! $layanan) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Layanan tidak ditemukan',
+            ], 404);
+        }
+
+        $biayaUtama = (float) $layanan->harga;
+        $biayaTambahanTotal = 0.0;
+        $biayaFinal = $biayaUtama;
+        $jadwalFormatted = Carbon::parse($validated['jadwal'])->format('Y-m-d H:i:s');
+        $now = now();
+
+        $orderId = DB::transaction(function () use (
+            $validated,
+            $layanan,
+            $biayaUtama,
+            $biayaTambahanTotal,
+            $biayaFinal,
+            $jadwalFormatted,
+            $now
+        ): int {
+            $insertedId = DB::table('orders')->insertGetId([
+                'pelanggan_id' => (int) $validated['pelanggan_id'],
+                'teknisi_id' => null,
+                'unit_ac_id' => isset($validated['unit_ac_id']) ? (int) $validated['unit_ac_id'] : null,
+                'layanan_id' => (int) $validated['layanan_id'],
+                'lokasi_lat' => (float) $validated['lokasi_lat'],
+                'lokasi_lng' => (float) $validated['lokasi_lng'],
+                'alamat_detail' => $validated['alamat_detail'],
+                'jadwal' => $jadwalFormatted,
+                'status' => 'menunggu_teknisi',
+                'metode_pembayaran' => $validated['metode_pembayaran'] ?? null,
+                'biaya_utama' => $biayaUtama,
+                'biaya_tambahan_total' => $biayaTambahanTotal,
+                'biaya_final' => $biayaFinal,
+                'created_at' => $now,
+            ]);
+
+            DB::table('activity_log')->insert([
+                'aktor_tipe' => 'pelanggan',
+                'aktor_id' => (int) $validated['pelanggan_id'],
+                'aksi' => 'buat_pesanan',
+                'keterangan' => "objek=orders#{$insertedId}; hasil=berhasil; ket=Pesanan baru dibuat untuk layanan {$layanan->nama_layanan} (status: menunggu_teknisi)",
+                'created_at' => $now,
+            ]);
+
+            return $insertedId;
+        });
+
+        $order = $this->findOrderDetail($orderId);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Pesanan berhasil dibuat',
+            'data' => $order,
+        ], 201);
+    }
+
+    public function indexByPelanggan(int $id): JsonResponse
+    {
+        $exists = DB::table('pelanggan')
+            ->where('id', $id)
+            ->exists();
+
+        if (! $exists) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Pelanggan tidak ditemukan',
+            ], 404);
+        }
+
+        $orders = DB::table('orders')
+            ->join('layanan', 'orders.layanan_id', '=', 'layanan.id')
+            ->leftJoin('teknisi', 'orders.teknisi_id', '=', 'teknisi.id')
+            ->select(
+                'orders.id',
+                'orders.pelanggan_id',
+                'orders.teknisi_id',
+                'orders.unit_ac_id',
+                'orders.layanan_id',
+                'layanan.nama_layanan',
+                'teknisi.nama as nama_teknisi',
+                'orders.lokasi_lat',
+                'orders.lokasi_lng',
+                'orders.alamat_detail',
+                'orders.jadwal',
+                'orders.status',
+                'orders.metode_pembayaran',
+                'orders.biaya_utama',
+                'orders.biaya_tambahan_total',
+                'orders.biaya_final',
+                'orders.created_at'
+            )
+            ->where('orders.pelanggan_id', $id)
+            ->orderByDesc('orders.id')
+            ->get();
+
+        return response()->json([
+            'success' => true,
+            'data' => $orders,
+        ]);
+    }
+
+    public function terima(Request $request, int $id): JsonResponse
+    {
+        $validated = $request->validate([
+            'teknisi_id' => ['required', 'integer', 'exists:teknisi,id'],
+        ]);
+
+        $teknisiId = (int) $validated['teknisi_id'];
+
+        $result = DB::transaction(function () use ($id, $teknisiId): string {
+            $order = DB::table('orders')
+                ->select('id', 'status', 'teknisi_id')
+                ->where('id', $id)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $order) {
+                return 'not_found';
+            }
+
+            if ($order->status !== 'menunggu_teknisi') {
+                return 'conflict';
+            }
+
+            DB::table('orders')
+                ->where('id', $id)
+                ->update([
+                    'teknisi_id' => $teknisiId,
+                    'status' => 'diterima',
+                ]);
+
+            DB::table('activity_log')->insert([
+                'aktor_tipe' => 'teknisi',
+                'aktor_id' => $teknisiId,
+                'aksi' => 'terima_pesanan',
+                'keterangan' => "objek=orders#{$id}; hasil=berhasil; ket=Pesanan diterima oleh teknisi#{$teknisiId} (status: diterima)",
+                'created_at' => now(),
+            ]);
+
+            return 'ok';
+        });
+
+        if ($result === 'not_found') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Pesanan tidak ditemukan',
+            ], 404);
+        }
+
+        if ($result === 'conflict') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Pesanan sudah diambil teknisi lain atau tidak lagi tersedia',
+            ], 409);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Pesanan berhasil diterima',
+            'data' => $this->findOrderDetail($id),
+        ]);
+    }
+
+    public function updateStatus(Request $request, int $id): JsonResponse
+    {
+        $validated = $request->validate([
+            'status' => ['required', 'in:menuju_lokasi,dikerjakan,selesai,dibatalkan'],
+            'latitude' => ['nullable', 'numeric', 'between:-90,90'],
+            'longitude' => ['nullable', 'numeric', 'between:-180,180'],
+        ]);
+
+        $hasCoords = isset($validated['latitude'], $validated['longitude']);
+        $now = now();
+
+        $found = DB::transaction(function () use ($id, $validated, $hasCoords, $now): bool {
+            $order = DB::table('orders')
+                ->select('id', 'pelanggan_id', 'teknisi_id', 'status')
+                ->where('id', $id)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $order) {
+                return false;
+            }
+
+            $previousStatus = $order->status;
+
+            DB::table('orders')
+                ->where('id', $id)
+                ->update([
+                    'status' => $validated['status'],
+                ]);
+
+            if ($hasCoords) {
+                DB::table('tracking_log')->insert([
+                    'order_id' => $id,
+                    'latitude' => (float) $validated['latitude'],
+                    'longitude' => (float) $validated['longitude'],
+                    'waktu' => $now,
+                ]);
+            }
+
+            $aktorTipe = $order->teknisi_id !== null ? 'teknisi' : 'pelanggan';
+            $aktorId = $order->teknisi_id ?? $order->pelanggan_id;
+
+            DB::table('activity_log')->insert([
+                'aktor_tipe' => $aktorTipe,
+                'aktor_id' => $aktorId,
+                'aksi' => 'update_status_pesanan',
+                'keterangan' => "objek=orders#{$id}; hasil=berhasil; ket=Status pesanan diubah dari {$previousStatus} menjadi {$validated['status']}",
+                'created_at' => $now,
+            ]);
+
+            return true;
+        });
+
+        if (! $found) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Pesanan tidak ditemukan',
+            ], 404);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Status pesanan berhasil diperbarui',
+            'data' => $this->findOrderDetail($id),
+        ]);
+    }
+
+    private function findOrderDetail(int $orderId): ?object
+    {
+        $order = DB::table('orders')
+            ->join('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
+            ->join('layanan', 'orders.layanan_id', '=', 'layanan.id')
+            ->leftJoin('teknisi', 'orders.teknisi_id', '=', 'teknisi.id')
+            ->leftJoin('unit_ac', 'orders.unit_ac_id', '=', 'unit_ac.id')
+            ->select(
+                'orders.id',
+                'orders.pelanggan_id',
+                'orders.teknisi_id',
+                'orders.unit_ac_id',
+                'orders.layanan_id',
+                'pelanggan.nama as nama_pelanggan',
+                'pelanggan.no_telepon as no_telepon_pelanggan',
+                'layanan.nama_layanan',
+                'layanan.harga as harga_layanan',
+                'teknisi.nama as nama_teknisi',
+                'unit_ac.jenis_ac',
+                'unit_ac.merek',
+                'unit_ac.kapasitas_pk',
+                'orders.lokasi_lat',
+                'orders.lokasi_lng',
+                'orders.alamat_detail',
+                'orders.jadwal',
+                'orders.status',
+                'orders.metode_pembayaran',
+                'orders.biaya_utama',
+                'orders.biaya_tambahan_total',
+                'orders.biaya_final',
+                'orders.created_at'
+            )
+            ->where('orders.id', $orderId)
+            ->first();
+
+        return $order ? $this->attachEstimasiBiaya($order) : null;
+    }
+
+    private function attachEstimasiBiaya(object $order): object
+    {
+        $order->estimasi_biaya = (float) (
+            $order->biaya_final
+            ?? $order->biaya_utama
+            ?? $order->harga_layanan
+            ?? 0
+        );
+
+        return $order;
+    }
+}

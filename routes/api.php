@@ -1,0 +1,46 @@
+<?php
+
+use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\LayananController;
+use App\Http\Controllers\Api\OrderController;
+use App\Http\Controllers\Api\PelangganController;
+use App\Http\Controllers\Api\TeknisiController;
+use App\Http\Controllers\Api\UnitAcController;
+use Illuminate\Support\Facades\Route;
+
+Route::get('/layanan', [LayananController::class, 'index']);
+
+Route::prefix('auth')->group(function (): void {
+    Route::post('/register/pelanggan', [AuthController::class, 'registerPelanggan']);
+    Route::post('/register/teknisi', [AuthController::class, 'registerTeknisi']);
+    Route::post('/login', [AuthController::class, 'login']);
+});
+
+Route::prefix('pelanggan')->group(function (): void {
+    Route::get('/{id}/profil', [PelangganController::class, 'showProfil'])
+        ->whereNumber('id');
+    Route::put('/{id}/profil', [PelangganController::class, 'updateProfil'])
+        ->whereNumber('id');
+    Route::get('/{id}/unit-ac', [UnitAcController::class, 'index'])
+        ->whereNumber('id');
+    Route::post('/{id}/unit-ac', [UnitAcController::class, 'store'])
+        ->whereNumber('id');
+    Route::get('/{id}/orders', [OrderController::class, 'indexByPelanggan'])
+        ->whereNumber('id');
+});
+
+Route::prefix('orders')->group(function (): void {
+    Route::get('/available', [OrderController::class, 'available']);
+    Route::post('/', [OrderController::class, 'store']);
+    Route::post('/{id}/terima', [OrderController::class, 'terima'])
+        ->whereNumber('id');
+    Route::patch('/{id}/status', [OrderController::class, 'updateStatus'])
+        ->whereNumber('id');
+});
+
+Route::prefix('teknisi')->group(function (): void {
+    Route::get('/{id}/dashboard', [TeknisiController::class, 'dashboard'])
+        ->whereNumber('id');
+    Route::patch('/{id}/status', [TeknisiController::class, 'updateStatus'])
+        ->whereNumber('id');
+});
