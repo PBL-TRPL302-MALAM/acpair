@@ -311,6 +311,218 @@ class OrderController extends Controller
         ]);
     }
 
+    public function bayar(Request $request, int $id): JsonResponse
+    {
+        $validated = $request->validate([
+            'metode' => ['required', 'string', 'max:20'],
+            'dikonfirmasi_oleh' => ['nullable', 'integer', 'exists:teknisi,id'],
+        ]);
+
+        $dikonfirmasiOleh = isset($validated['dikonfirmasi_oleh'])
+            ? (int) $validated['dikonfirmasi_oleh']
+            : null;
+        $transactionId = 'TRX-' . time();
+        $now = now();
+
+        $pembayaranId = DB::transaction(function () use (
+            $id,
+            $validated,
+            $dikonfirmasiOleh,
+            $transactionId,
+            $now
+        ): ?int {
+            $order = DB::table('orders')
+                ->select(
+                    'id',
+                    'pelanggan_id',
+                    'teknisi_id',
+                    'biaya_utama',
+                    'biaya_tambahan_total',
+                    'biaya_final'
+                )
+                ->where('id', $id)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $order) {
+                return null;
+            }
+
+            $biayaFinal = (float) ($order->biaya_final ?? $order->biaya_utama ?? 0);
+
+            $insertedId = DB::table('pembayaran')->insertGetId([
+                'order_id' => $id,
+                'jenis' => 'utama',
+                'jumlah' => $biayaFinal,
+                'metode' => $validated['metode'],
+                'transaction_id' => $transactionId,
+                'status' => 'settlement',
+                'dikonfirmasi_oleh' => $dikonfirmasiOleh,
+                'paid_at' => $now,
+            ]);
+
+            DB::table('orders')
+                ->where('id', $id)
+                ->update([
+                    'metode_pembayaran' => $validated['metode'],
+                ]);
+
+            DB::table('temuan_tambahan')
+                ->where('order_id', $id)
+                ->where('status_approval', 'disetujui')
+                ->update([
+                    'status_pembayaran' => 'sudah_dibayar',
+                ]);
+
+            $aktorTipe = $dikonfirmasiOleh !== null ? 'teknisi' : 'pelanggan';
+            $aktorId = $dikonfirmasiOleh ?? $order->pelanggan_id;
+
+            DB::table('activity_log')->insert([
+                'aktor_tipe' => $aktorTipe,
+                'aktor_id' => $aktorId,
+                'aksi' => 'pembayaran_pesanan',
+                'keterangan' => "objek=pembayaran#{$insertedId}; hasil=berhasil; ket=Pembayaran orders#{$id} sebesar {$biayaFinal} dengan metode {$validated['metode']} ({$transactionId}, status: settlement)",
+                'created_at' => $now,
+            ]);
+
+            return $insertedId;
+        });
+
+        if ($pembayaranId === null) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Pesanan tidak ditemukan',
+            ], 404);
+        }
+
+        $pembayaran = DB::table('pembayaran')
+            ->select(
+                'id',
+                'order_id',
+                'jenis',
+                'jumlah',
+                'metode',
+                'transaction_id',
+                'status',
+                'dikonfirmasi_oleh',
+                'paid_at'
+            )
+            ->where('id', $pembayaranId)
+            ->first();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Pembayaran berhasil dikonfirmasi',
+            'data' => $pembayaran,
+        ]);
+    }
+
+    public function rating(Request $request, int $id): JsonResponse
+    {
+        $order = DB::table('orders')
+            ->select('id', 'pelanggan_id', 'teknisi_id', 'status')
+            ->where('id', $id)
+            ->first();
+
+        if (! $order) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Pesanan tidak ditemukan',
+            ], 404);
+        }
+
+        $alreadyRated = DB::table('rating_ulasan')
+            ->where('order_id', $id)
+            ->exists();
+
+        if ($alreadyRated) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Pesanan ini sudah pernah diberi rating dan ulasan.',
+                'errors' => [
+                    'order_id' => ['Pesanan ini sudah pernah diberi rating dan ulasan.'],
+                ],
+            ], 422);
+        }
+
+        $validated = $request->validate([
+            'pelanggan_id' => ['required', 'integer', 'exists:pelanggan,id'],
+            'teknisi_id' => ['required', 'integer', 'exists:teknisi,id'],
+            'skor' => ['required', 'integer', 'between:1,5'],
+            'ulasan' => ['nullable', 'string'],
+        ]);
+
+        $pelangganId = (int) $validated['pelanggan_id'];
+        $teknisiId = (int) $validated['teknisi_id'];
+        $skor = (int) $validated['skor'];
+        $now = now();
+
+        $result = DB::transaction(function () use (
+            $id,
+            $pelangganId,
+            $teknisiId,
+            $skor,
+            $validated,
+            $now
+        ): array {
+            $insertedId = DB::table('rating_ulasan')->insertGetId([
+                'order_id' => $id,
+                'pelanggan_id' => $pelangganId,
+                'teknisi_id' => $teknisiId,
+                'skor' => $skor,
+                'ulasan' => $validated['ulasan'] ?? null,
+                'created_at' => $now,
+            ]);
+
+            $avgSkor = (float) DB::table('rating_ulasan')
+                ->where('teknisi_id', $teknisiId)
+                ->avg('skor');
+            $ratingRata = round($avgSkor, 1);
+
+            DB::table('teknisi')
+                ->where('id', $teknisiId)
+                ->update([
+                    'rating_rata' => $ratingRata,
+                ]);
+
+            DB::table('activity_log')->insert([
+                'aktor_tipe' => 'pelanggan',
+                'aktor_id' => $pelangganId,
+                'aksi' => 'beri_rating_ulasan',
+                'keterangan' => "objek=rating_ulasan#{$insertedId}; hasil=berhasil; ket=Rating {$skor}/5 diberikan untuk teknisi#{$teknisiId} pada orders#{$id} (rating_rata: {$ratingRata})",
+                'created_at' => $now,
+            ]);
+
+            return [
+                'rating_id' => $insertedId,
+                'rating_rata' => $ratingRata,
+            ];
+        });
+
+        $rating = DB::table('rating_ulasan')
+            ->select(
+                'id',
+                'order_id',
+                'pelanggan_id',
+                'teknisi_id',
+                'skor',
+                'ulasan',
+                'created_at'
+            )
+            ->where('id', $result['rating_id'])
+            ->first();
+
+        if ($rating) {
+            $rating->rating_rata_teknisi = $result['rating_rata'];
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Rating dan ulasan berhasil disimpan',
+            'data' => $rating,
+        ], 201);
+    }
+
     private function findOrderDetail(int $orderId): ?object
     {
         $order = DB::table('orders')

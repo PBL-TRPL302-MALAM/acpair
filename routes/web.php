@@ -1,16 +1,59 @@
 <?php
 
+use App\Http\Controllers\Admin\AdminAuthController;
+use App\Http\Controllers\Admin\AdminPortalController;
 use App\Http\Controllers\Admin\TeknisiVerifikasiController;
+use App\Http\Middleware\AdminAuthMiddleware;
 use Illuminate\Support\Facades\Route;
 
-// Arahkan halaman utama langsung ke panel verifikasi teknisi
-Route::redirect('/', '/admin/teknisi');
+// Arahkan halaman utama ke dashboard admin (akan diarahkan ke /admin/login jika belum login)
+Route::redirect('/', '/admin/dashboard');
 
-// Web Admin: Verifikasi Teknisi
 Route::prefix('admin')->name('admin.')->group(function (): void {
-    Route::get('/teknisi', [TeknisiVerifikasiController::class, 'index'])
-        ->name('teknisi.index');
-    Route::post('/teknisi/{id}/verifikasi', [TeknisiVerifikasiController::class, 'verifikasi'])
-        ->whereNumber('id')
-        ->name('teknisi.verifikasi');
+    // Rute Autentikasi Admin (Publik)
+    Route::get('/login', [AdminAuthController::class, 'showLogin'])->name('login');
+    Route::post('/login', [AdminAuthController::class, 'login'])->name('login.submit');
+    Route::post('/logout', [AdminAuthController::class, 'logout'])->name('logout');
+
+    // Seluruh rute portal Admin dilindungi oleh session middleware AdminAuthMiddleware
+    Route::middleware(AdminAuthMiddleware::class)->group(function (): void {
+        Route::get('/dashboard', [AdminPortalController::class, 'dashboard'])
+            ->name('dashboard');
+
+        // Manajemen Teknisi & Detail Verifikasi
+        Route::get('/teknisi', [TeknisiVerifikasiController::class, 'index'])
+            ->name('teknisi.index');
+        Route::get('/teknisi/{id}', [TeknisiVerifikasiController::class, 'show'])
+            ->whereNumber('id')
+            ->name('teknisi.show');
+        Route::post('/teknisi/{id}/verifikasi', [TeknisiVerifikasiController::class, 'verifikasi'])
+            ->whereNumber('id')
+            ->name('teknisi.verifikasi');
+
+        // Manajemen Pelanggan (F021)
+        Route::get('/pelanggan', [AdminPortalController::class, 'pelanggan'])
+            ->name('pelanggan.index');
+
+        // Manajemen Pesanan & Detail Pesanan
+        Route::get('/pesanan', [AdminPortalController::class, 'pesanan'])
+            ->name('pesanan.index');
+        Route::get('/pesanan/{id}', [AdminPortalController::class, 'pesananShow'])
+            ->whereNumber('id')
+            ->name('pesanan.show');
+
+        // Manajemen Layanan & Harga (tanpa DELETE)
+        Route::get('/layanan', [AdminPortalController::class, 'layanan'])
+            ->name('layanan.index');
+        Route::post('/layanan', [AdminPortalController::class, 'storeLayanan'])
+            ->name('layanan.store');
+        Route::put('/layanan/{id}', [AdminPortalController::class, 'updateLayanan'])
+            ->whereNumber('id')
+            ->name('layanan.update');
+
+        // Transaksi Pembayaran (F024) & Laporan Kinerja Teknisi (F025)
+        Route::get('/transaksi', [AdminPortalController::class, 'transaksi'])
+            ->name('transaksi.index');
+        Route::get('/laporan', [AdminPortalController::class, 'laporan'])
+            ->name('laporan.index');
+    });
 });

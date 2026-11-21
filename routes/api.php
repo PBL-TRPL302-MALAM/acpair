@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\LayananController;
 use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\PelangganController;
 use App\Http\Controllers\Api\TeknisiController;
+use App\Http\Controllers\Api\TemuanController;
 use App\Http\Controllers\Api\UnitAcController;
 use Illuminate\Support\Facades\Route;
 
@@ -36,7 +37,18 @@ Route::prefix('orders')->group(function (): void {
         ->whereNumber('id');
     Route::patch('/{id}/status', [OrderController::class, 'updateStatus'])
         ->whereNumber('id');
+    Route::get('/{id}/temuan', [TemuanController::class, 'index'])
+        ->whereNumber('id');
+    Route::post('/{id}/temuan', [TemuanController::class, 'store'])
+        ->whereNumber('id');
+    Route::post('/{id}/bayar', [OrderController::class, 'bayar'])
+        ->whereNumber('id');
+    Route::post('/{id}/rating', [OrderController::class, 'rating'])
+        ->whereNumber('id');
 });
+
+Route::patch('/temuan/{id}/respon', [TemuanController::class, 'respon'])
+    ->whereNumber('id');
 
 Route::prefix('teknisi')->group(function (): void {
     Route::get('/{id}/dashboard', [TeknisiController::class, 'dashboard'])
