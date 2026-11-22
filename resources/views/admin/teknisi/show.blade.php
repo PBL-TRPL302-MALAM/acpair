@@ -64,10 +64,11 @@
 
         <!-- Action Buttons: Tolak Verifikasi & Setujui Teknisi -->
         <div class="flex flex-wrap items-center gap-3">
-            <form method="POST" action="{{ route('admin.teknisi.verifikasi', $teknisi->id) }}">
+            <form method="POST" action="{{ route('admin.teknisi.verifikasi', $teknisi->id) }}" onsubmit="this.querySelector('[name=catatan]').value = document.getElementById('catatanVerifikasi')?.value || '';">
                 @csrf
                 <input type="hidden" name="status_verifikasi" value="ditolak">
                 <input type="hidden" name="redirect_to" value="show">
+                <input type="hidden" name="catatan" value="">
                 <button
                     type="submit"
                     class="px-4 py-2.5 rounded-xl border border-red-300 bg-white hover:bg-red-50 text-red-600 font-bold text-xs transition inline-flex items-center gap-1.5"
@@ -77,10 +78,11 @@
                 </button>
             </form>
 
-            <form method="POST" action="{{ route('admin.teknisi.verifikasi', $teknisi->id) }}">
+            <form method="POST" action="{{ route('admin.teknisi.verifikasi', $teknisi->id) }}" onsubmit="this.querySelector('[name=catatan]').value = document.getElementById('catatanVerifikasi')?.value || '';">
                 @csrf
                 <input type="hidden" name="status_verifikasi" value="disetujui">
                 <input type="hidden" name="redirect_to" value="show">
+                <input type="hidden" name="catatan" value="">
                 <button
                     type="submit"
                     class="px-5 py-2.5 rounded-xl bg-[#0B63B8] hover:bg-[#095299] text-white font-bold text-xs shadow-xs transition inline-flex items-center gap-1.5"

@@ -53,6 +53,8 @@ Route::patch('/temuan/{id}/respon', [TemuanController::class, 'respon'])
 Route::prefix('teknisi')->group(function (): void {
     Route::get('/{id}/dashboard', [TeknisiController::class, 'dashboard'])
         ->whereNumber('id');
+    Route::get('/{id}/orders', [TeknisiController::class, 'orders'])
+        ->whereNumber('id');
     Route::patch('/{id}/status', [TeknisiController::class, 'updateStatus'])
         ->whereNumber('id');
 });

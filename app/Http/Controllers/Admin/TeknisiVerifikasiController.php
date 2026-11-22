@@ -268,4 +268,47 @@ class TeknisiVerifikasiController extends Controller
             ->route('admin.teknisi.index')
             ->with('success', "Teknisi {$teknisi->nama} berhasil {$label}.");
     }
+
+    public function toggleAkun(Request $request, int $id): RedirectResponse
+    {
+        $teknisi = DB::table('teknisi')
+            ->select('id', 'nama', 'no_telepon', 'status_verifikasi', 'status_ketersediaan')
+            ->where('id', $id)
+            ->first();
+
+        if (! $teknisi) {
+            return redirect()
+                ->route('admin.teknisi.index')
+                ->with('error', "Teknisi dengan ID #{$id} tidak ditemukan.");
+        }
+
+        $willActivate = $teknisi->status_verifikasi !== 'disetujui';
+        $statusBaru = $willActivate ? 'disetujui' : 'ditolak';
+        $adminId = (int) $request->session()->get('admin_id', 1);
+
+        DB::transaction(function () use ($id, $teknisi, $willActivate, $statusBaru, $adminId): void {
+            $updateData = ['status_verifikasi' => $statusBaru];
+            if (! $willActivate) {
+                $updateData['status_ketersediaan'] = 'offline';
+            }
+
+            DB::table('teknisi')
+                ->where('id', $id)
+                ->update($updateData);
+
+            DB::table('activity_log')->insert([
+                'aktor_tipe' => 'admin',
+                'aktor_id' => $adminId,
+                'aksi' => $willActivate ? 'aktifkan_akun_teknisi' : 'nonaktifkan_akun_teknisi',
+                'keterangan' => "objek=teknisi#{$id}; hasil=berhasil; ket=Akun teknisi {$teknisi->nama} ({$teknisi->no_telepon}) " . ($willActivate ? 'diaktifkan' : 'dinonaktifkan'),
+                'created_at' => now(),
+            ]);
+        });
+
+        $label = $willActivate ? 'diaktifkan' : 'dinonaktifkan';
+
+        return redirect()
+            ->route('admin.teknisi.index')
+            ->with('success', "Akun teknisi {$teknisi->nama} berhasil {$label}.");
+    }
 }

@@ -29,6 +29,9 @@ Route::prefix('admin')->name('admin.')->group(function (): void {
         Route::post('/teknisi/{id}/verifikasi', [TeknisiVerifikasiController::class, 'verifikasi'])
             ->whereNumber('id')
             ->name('teknisi.verifikasi');
+        Route::post('/teknisi/{id}/toggle-akun', [TeknisiVerifikasiController::class, 'toggleAkun'])
+            ->whereNumber('id')
+            ->name('teknisi.toggleAkun');
 
         // Manajemen Pelanggan (F021)
         Route::get('/pelanggan', [AdminPortalController::class, 'pelanggan'])

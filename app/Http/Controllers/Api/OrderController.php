@@ -205,6 +205,16 @@ class OrderController extends Controller
                 return 'conflict';
             }
 
+            $hasActiveOrder = DB::table('orders')
+                ->where('teknisi_id', $teknisiId)
+                ->whereIn('status', ['diterima', 'menuju_lokasi', 'dikerjakan'])
+                ->lockForUpdate()
+                ->exists();
+
+            if ($hasActiveOrder) {
+                return 'active_order_exists';
+            }
+
             DB::table('orders')
                 ->where('id', $id)
                 ->update([
@@ -234,6 +244,13 @@ class OrderController extends Controller
             return response()->json([
                 'success' => false,
                 'message' => 'Pesanan sudah diambil teknisi lain atau tidak lagi tersedia',
+            ], 409);
+        }
+
+        if ($result === 'active_order_exists') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Selesaikan pesanan aktif yang sedang berjalan terlebih dahulu sebelum mengambil pesanan baru.',
             ], 409);
         }
 

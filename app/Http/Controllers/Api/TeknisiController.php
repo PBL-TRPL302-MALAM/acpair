@@ -96,6 +96,18 @@ class TeknisiController extends Controller
             ->leftJoin('unit_ac', 'orders.unit_ac_id', '=', 'unit_ac.id')
             ->select($orderColumns)
             ->where('orders.teknisi_id', $id)
+            ->whereIn('orders.status', ['diterima', 'menuju_lokasi', 'dikerjakan'])
+            ->orderByDesc('orders.id')
+            ->get()
+            ->map($formatOrder);
+
+        $riwayatPesanan = DB::table('orders')
+            ->join('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
+            ->join('layanan', 'orders.layanan_id', '=', 'layanan.id')
+            ->leftJoin('unit_ac', 'orders.unit_ac_id', '=', 'unit_ac.id')
+            ->select($orderColumns)
+            ->where('orders.teknisi_id', $id)
+            ->whereIn('orders.status', ['selesai', 'dibatalkan'])
             ->orderByDesc('orders.id')
             ->get()
             ->map($formatOrder);
@@ -109,6 +121,91 @@ class TeknisiController extends Controller
                 'jumlah_selesai' => $jumlahSelesai,
                 'pesanan_tersedia' => $pesananTersedia,
                 'pesanan_aktif' => $pesananAktif,
+                'riwayat_pesanan' => $riwayatPesanan,
+            ],
+        ]);
+    }
+
+    public function orders(int $id): JsonResponse
+    {
+        $exists = DB::table('teknisi')->where('id', $id)->exists();
+        if (! $exists) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Teknisi tidak ditemukan',
+            ], 404);
+        }
+
+        $jumlahProses = DB::table('orders')
+            ->where('teknisi_id', $id)
+            ->whereIn('status', ['diterima', 'menuju_lokasi', 'dikerjakan'])
+            ->count();
+
+        $jumlahSelesai = DB::table('orders')
+            ->where('teknisi_id', $id)
+            ->where('status', 'selesai')
+            ->count();
+
+        $orderColumns = [
+            'orders.id',
+            'orders.pelanggan_id',
+            'orders.teknisi_id',
+            'orders.unit_ac_id',
+            'orders.layanan_id',
+            'orders.lokasi_lat',
+            'orders.lokasi_lng',
+            'orders.alamat_detail',
+            'orders.jadwal',
+            'orders.status',
+            'orders.metode_pembayaran',
+            'orders.biaya_utama',
+            'orders.biaya_tambahan_total',
+            'orders.biaya_final',
+            'orders.created_at',
+            'pelanggan.nama as nama_pelanggan',
+            'pelanggan.no_telepon as no_telepon_pelanggan',
+            'layanan.nama_layanan',
+            'layanan.harga as harga_layanan',
+            'unit_ac.jenis_ac',
+            'unit_ac.merek',
+            'unit_ac.kapasitas_pk',
+        ];
+
+        $formatOrder = static function (object $order): object {
+            $order->estimasi_biaya = (float) ($order->biaya_final ?? $order->biaya_utama ?? $order->harga_layanan ?? 0);
+
+            return $order;
+        };
+
+        $pesananAktif = DB::table('orders')
+            ->join('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
+            ->join('layanan', 'orders.layanan_id', '=', 'layanan.id')
+            ->leftJoin('unit_ac', 'orders.unit_ac_id', '=', 'unit_ac.id')
+            ->select($orderColumns)
+            ->where('orders.teknisi_id', $id)
+            ->whereIn('orders.status', ['diterima', 'menuju_lokasi', 'dikerjakan'])
+            ->orderByDesc('orders.id')
+            ->get()
+            ->map($formatOrder);
+
+        $riwayatPesanan = DB::table('orders')
+            ->join('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
+            ->join('layanan', 'orders.layanan_id', '=', 'layanan.id')
+            ->leftJoin('unit_ac', 'orders.unit_ac_id', '=', 'unit_ac.id')
+            ->select($orderColumns)
+            ->where('orders.teknisi_id', $id)
+            ->whereIn('orders.status', ['selesai', 'dibatalkan'])
+            ->orderByDesc('orders.id')
+            ->get()
+            ->map($formatOrder);
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'jumlah_proses' => $jumlahProses,
+                'jumlah_selesai' => $jumlahSelesai,
+                'pesanan_aktif' => $pesananAktif,
+                'riwayat_pesanan' => $riwayatPesanan,
             ],
         ]);
     }

@@ -289,36 +289,58 @@
                                 <span class="text-slate-500">order</span>
                             </td>
 
-                            <!-- Status Akun Toggle Visual -->
+                            <!-- Status Akun Toggle Aktif/Nonaktif -->
                             <td class="py-4 px-4">
-                                <div class="inline-flex items-center gap-2">
-                                    <span class="w-9 h-5 rounded-full flex items-center px-0.5 {{ $isApproved ? 'bg-[#0B63B8] justify-end' : 'bg-slate-300 justify-start' }}">
-                                        <span class="w-4 h-4 rounded-full bg-white shadow-2xs"></span>
-                                    </span>
-                                    <span class="text-[11px] font-bold {{ $isApproved ? 'text-[#0B63B8]' : 'text-slate-400' }}">
-                                        {{ $isApproved ? 'Aktif' : 'Nonaktif' }}
-                                    </span>
-                                </div>
+                                <form method="POST" action="{{ route('admin.teknisi.toggleAkun', $teknisi->id) }}" class="inline">
+                                    @csrf
+                                    <button
+                                        type="submit"
+                                        title="{{ $isApproved ? 'Klik untuk menonaktifkan akun teknisi' : 'Klik untuk mengaktifkan akun teknisi' }}"
+                                        class="inline-flex items-center gap-2 group cursor-pointer"
+                                    >
+                                        <span class="w-9 h-5 rounded-full flex items-center px-0.5 transition-colors {{ $isApproved ? 'bg-[#0B63B8] group-hover:bg-[#095299] justify-end' : 'bg-slate-300 group-hover:bg-slate-400 justify-start' }}">
+                                            <span class="w-4 h-4 rounded-full bg-white shadow-2xs"></span>
+                                        </span>
+                                        <span class="text-[11px] font-bold {{ $isApproved ? 'text-[#0B63B8]' : 'text-slate-500' }}">
+                                            {{ $isApproved ? 'Aktif' : 'Nonaktif' }}
+                                        </span>
+                                    </button>
+                                </form>
                             </td>
 
                             <!-- Aksi -->
                             <td class="py-4 px-5 text-right">
-                                <div class="inline-flex items-center gap-2">
-                                    @if ($isPending)
-                                        <a
-                                            href="{{ route('admin.teknisi.show', $teknisi->id) }}"
-                                            class="px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-[11px] font-bold transition"
-                                        >
-                                            Verifikasi
-                                        </a>
-                                    @else
-                                        <a
-                                            href="{{ route('admin.teknisi.show', $teknisi->id) }}"
-                                            class="text-xs font-extrabold text-[#0B63B8] hover:underline"
-                                        >
-                                            Detail
-                                        </a>
+                                <div class="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                                    @if ($teknisi->status_verifikasi !== 'disetujui')
+                                        <form method="POST" action="{{ route('admin.teknisi.verifikasi', $teknisi->id) }}" class="inline">
+                                            @csrf
+                                            <input type="hidden" name="status_verifikasi" value="disetujui">
+                                            <button
+                                                type="submit"
+                                                class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition"
+                                            >
+                                                Setujui
+                                            </button>
+                                        </form>
                                     @endif
+                                    @if ($teknisi->status_verifikasi !== 'ditolak')
+                                        <form method="POST" action="{{ route('admin.teknisi.verifikasi', $teknisi->id) }}" class="inline">
+                                            @csrf
+                                            <input type="hidden" name="status_verifikasi" value="ditolak">
+                                            <button
+                                                type="submit"
+                                                class="px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-[11px] font-bold transition"
+                                            >
+                                                Tolak
+                                            </button>
+                                        </form>
+                                    @endif
+                                    <a
+                                        href="{{ route('admin.teknisi.show', $teknisi->id) }}"
+                                        class="px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 text-[#0B63B8] text-[11px] font-extrabold transition"
+                                    >
+                                        Detail & Verifikasi
+                                    </a>
                                 </div>
                             </td>
                         </tr>
