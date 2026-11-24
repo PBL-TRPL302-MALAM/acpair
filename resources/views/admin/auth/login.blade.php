@@ -4,7 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Masuk Portal Admin — AcPair Admin</title>
-    <link rel="icon" type="image/png" href="{{ asset('logo.png') }}">
+    <link rel="icon" type="image/png" sizes="32x32" href="{{ asset('logo_acpair.png') }}?v={{ @filemtime(public_path('logo_acpair.png')) ?: time() }}">
+    <link rel="shortcut icon" type="image/png" href="{{ asset('logo_acpair.png') }}?v={{ @filemtime(public_path('logo_acpair.png')) ?: time() }}">
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -20,7 +21,7 @@
     <div class="w-full max-w-md">
         <!-- Brand Header -->
         <div class="flex flex-col items-center text-center mb-6">
-            <img src="{{ asset('logo.png') }}" alt="AcPair Logo" class="w-16 h-16 object-contain mx-auto mb-3">
+            <img src="{{ asset('logo_acpair.png') }}" alt="AcPair Logo" class="w-16 h-16 object-contain mx-auto mb-3">
             <span class="text-xl font-extrabold text-[#0B63B8] tracking-tight">AcPair Admin</span>
             <span class="text-xs font-semibold text-slate-500 mt-0.5">Sistem Manajemen Operasional & Dispatch Servis AC</span>
         </div>

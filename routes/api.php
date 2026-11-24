@@ -33,6 +33,8 @@ Route::prefix('pelanggan')->group(function (): void {
 Route::prefix('orders')->group(function (): void {
     Route::get('/available', [OrderController::class, 'available']);
     Route::post('/', [OrderController::class, 'store']);
+    Route::get('/{id}', [OrderController::class, 'show'])
+        ->whereNumber('id');
     Route::post('/{id}/terima', [OrderController::class, 'terima'])
         ->whereNumber('id');
     Route::patch('/{id}/status', [OrderController::class, 'updateStatus'])

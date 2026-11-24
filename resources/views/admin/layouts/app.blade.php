@@ -4,7 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>@yield('title', 'AcPair Admin') — Portal Manajemen Servis AC</title>
-    <link rel="icon" type="image/png" href="{{ asset('logo.png') }}">
+    <link rel="icon" type="image/png" sizes="32x32" href="{{ asset('logo_acpair.png') }}?v={{ @filemtime(public_path('logo_acpair.png')) ?: time() }}">
+    <link rel="shortcut icon" type="image/png" href="{{ asset('logo_acpair.png') }}?v={{ @filemtime(public_path('logo_acpair.png')) ?: time() }}">
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -35,7 +36,7 @@
         <div>
             <!-- Logo Brand Header -->
             <div class="h-16 px-6 flex items-center gap-3 border-b border-slate-100">
-                <img src="{{ asset('logo.png') }}" alt="AcPair Logo" class="w-8 h-8 object-contain">
+                <img src="{{ asset('logo_acpair.png') }}" alt="AcPair Logo" class="w-8 h-8 object-contain">
                 <a href="{{ route('admin.dashboard') }}" class="text-[18px] font-extrabold tracking-tight text-[#0B63B8]">
                     AcPair Admin
                 </a>

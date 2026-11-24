@@ -77,6 +77,31 @@ class TeknisiController extends Controller
                 ?? 0
             );
 
+            $pembayaran = DB::table('pembayaran')
+                ->select('id', 'status', 'transaction_id')
+                ->where('order_id', $order->id)
+                ->orderByDesc('id')
+                ->first();
+
+            $hasSettlement = $pembayaran && $pembayaran->status === 'settlement';
+            if (! $hasSettlement) {
+                $hasSettlement = DB::table('pembayaran')
+                    ->where('order_id', $order->id)
+                    ->where('status', 'settlement')
+                    ->exists();
+            }
+
+            $order->status_pembayaran = $hasSettlement ? 'settlement' : 'belum_lunas';
+            $order->transaction_id = $pembayaran?->transaction_id;
+
+            $rating = DB::table('rating_ulasan')
+                ->select('id', 'skor', 'ulasan', 'created_at')
+                ->where('order_id', $order->id)
+                ->first();
+
+            $order->sudah_dinilai = (bool) $rating;
+            $order->rating = $rating;
+
             return $order;
         };
 
@@ -173,6 +198,31 @@ class TeknisiController extends Controller
 
         $formatOrder = static function (object $order): object {
             $order->estimasi_biaya = (float) ($order->biaya_final ?? $order->biaya_utama ?? $order->harga_layanan ?? 0);
+
+            $pembayaran = DB::table('pembayaran')
+                ->select('id', 'status', 'transaction_id')
+                ->where('order_id', $order->id)
+                ->orderByDesc('id')
+                ->first();
+
+            $hasSettlement = $pembayaran && $pembayaran->status === 'settlement';
+            if (! $hasSettlement) {
+                $hasSettlement = DB::table('pembayaran')
+                    ->where('order_id', $order->id)
+                    ->where('status', 'settlement')
+                    ->exists();
+            }
+
+            $order->status_pembayaran = $hasSettlement ? 'settlement' : 'belum_lunas';
+            $order->transaction_id = $pembayaran?->transaction_id;
+
+            $rating = DB::table('rating_ulasan')
+                ->select('id', 'skor', 'ulasan', 'created_at')
+                ->where('order_id', $order->id)
+                ->first();
+
+            $order->sudah_dinilai = (bool) $rating;
+            $order->rating = $rating;
 
             return $order;
         };

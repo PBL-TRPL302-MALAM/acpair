@@ -153,6 +153,7 @@ class OrderController extends Controller
         $orders = DB::table('orders')
             ->join('layanan', 'orders.layanan_id', '=', 'layanan.id')
             ->leftJoin('teknisi', 'orders.teknisi_id', '=', 'teknisi.id')
+            ->leftJoin('unit_ac', 'orders.unit_ac_id', '=', 'unit_ac.id')
             ->select(
                 'orders.id',
                 'orders.pelanggan_id',
@@ -160,7 +161,11 @@ class OrderController extends Controller
                 'orders.unit_ac_id',
                 'orders.layanan_id',
                 'layanan.nama_layanan',
+                'layanan.harga as harga_layanan',
                 'teknisi.nama as nama_teknisi',
+                'unit_ac.jenis_ac',
+                'unit_ac.merek',
+                'unit_ac.kapasitas_pk',
                 'orders.lokasi_lat',
                 'orders.lokasi_lng',
                 'orders.alamat_detail',
@@ -174,11 +179,29 @@ class OrderController extends Controller
             )
             ->where('orders.pelanggan_id', $id)
             ->orderByDesc('orders.id')
-            ->get();
+            ->get()
+            ->map(fn (object $o) => $this->attachEstimasiBiaya($o));
 
         return response()->json([
             'success' => true,
             'data' => $orders,
+        ]);
+    }
+
+    public function show(int $id): JsonResponse
+    {
+        $order = $this->findOrderDetail($id);
+
+        if (! $order) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Pesanan tidak ditemukan',
+            ], 404);
+        }
+
+        return response()->json([
+            'success' => true,
+            'data' => $order,
         ]);
     }
 
@@ -341,13 +364,13 @@ class OrderController extends Controller
         $transactionId = 'TRX-' . time();
         $now = now();
 
-        $pembayaranId = DB::transaction(function () use (
+        $result = DB::transaction(function () use (
             $id,
             $validated,
             $dikonfirmasiOleh,
             $transactionId,
             $now
-        ): ?int {
+        ): array {
             $order = DB::table('orders')
                 ->select(
                     'id',
@@ -362,7 +385,21 @@ class OrderController extends Controller
                 ->first();
 
             if (! $order) {
-                return null;
+                return ['status' => 'not_found'];
+            }
+
+            // Cek apakah sudah ada pembayaran settlement untuk order ini
+            $existingSettlement = DB::table('pembayaran')
+                ->where('order_id', $id)
+                ->where('status', 'settlement')
+                ->orderByDesc('id')
+                ->first();
+
+            if ($existingSettlement) {
+                return [
+                    'status' => 'already_paid',
+                    'pembayaran_id' => $existingSettlement->id,
+                ];
             }
 
             $biayaFinal = (float) ($order->biaya_final ?? $order->biaya_utama ?? 0);
@@ -402,15 +439,21 @@ class OrderController extends Controller
                 'created_at' => $now,
             ]);
 
-            return $insertedId;
+            return [
+                'status' => 'created',
+                'pembayaran_id' => $insertedId,
+            ];
         });
 
-        if ($pembayaranId === null) {
+        if ($result['status'] === 'not_found') {
             return response()->json([
                 'success' => false,
                 'message' => 'Pesanan tidak ditemukan',
             ], 404);
         }
+
+        $pembayaranId = $result['pembayaran_id'];
+        $alreadyPaid = ($result['status'] === 'already_paid');
 
         $pembayaran = DB::table('pembayaran')
             ->select(
@@ -429,7 +472,10 @@ class OrderController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Pembayaran berhasil dikonfirmasi',
+            'already_paid' => $alreadyPaid,
+            'message' => $alreadyPaid
+                ? 'Pesanan sudah lunas sebelumnya'
+                : 'Pembayaran berhasil dikonfirmasi',
             'data' => $pembayaran,
         ]);
     }
@@ -586,6 +632,33 @@ class OrderController extends Controller
             ?? $order->harga_layanan
             ?? 0
         );
+
+        // Cari pembayaran terakhir / settlement untuk order ini
+        $pembayaran = DB::table('pembayaran')
+            ->select('id', 'status', 'transaction_id', 'metode', 'paid_at')
+            ->where('order_id', $order->id)
+            ->orderByDesc('id')
+            ->first();
+
+        $hasSettlement = $pembayaran && $pembayaran->status === 'settlement';
+        if (! $hasSettlement) {
+            $hasSettlement = DB::table('pembayaran')
+                ->where('order_id', $order->id)
+                ->where('status', 'settlement')
+                ->exists();
+        }
+
+        $order->status_pembayaran = $hasSettlement ? 'settlement' : 'belum_lunas';
+        $order->transaction_id = $pembayaran?->transaction_id;
+
+        // Cek rating ulasan
+        $rating = DB::table('rating_ulasan')
+            ->select('id', 'skor', 'ulasan', 'created_at')
+            ->where('order_id', $order->id)
+            ->first();
+
+        $order->sudah_dinilai = (bool) $rating;
+        $order->rating = $rating;
 
         return $order;
     }
