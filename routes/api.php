@@ -57,6 +57,10 @@ Route::prefix('teknisi')->group(function (): void {
         ->whereNumber('id');
     Route::get('/{id}/orders', [TeknisiController::class, 'orders'])
         ->whereNumber('id');
+    Route::get('/{id}/riwayat', [TeknisiController::class, 'riwayat'])
+        ->whereNumber('id');
+    Route::get('/{id}/rating', [TeknisiController::class, 'rating'])
+        ->whereNumber('id');
     Route::patch('/{id}/status', [TeknisiController::class, 'updateStatus'])
         ->whereNumber('id');
 });

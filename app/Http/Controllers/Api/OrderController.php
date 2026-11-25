@@ -509,14 +509,29 @@ class OrderController extends Controller
         }
 
         $validated = $request->validate([
-            'pelanggan_id' => ['required', 'integer', 'exists:pelanggan,id'],
-            'teknisi_id' => ['required', 'integer', 'exists:teknisi,id'],
+            'pelanggan_id' => ['nullable', 'integer', 'exists:pelanggan,id'],
+            'teknisi_id' => ['nullable', 'integer', 'exists:teknisi,id'],
             'skor' => ['required', 'integer', 'between:1,5'],
             'ulasan' => ['nullable', 'string'],
         ]);
 
-        $pelangganId = (int) $validated['pelanggan_id'];
-        $teknisiId = (int) $validated['teknisi_id'];
+        $pelangganId = (int) ($validated['pelanggan_id'] ?? $order->pelanggan_id ?? 0);
+        $teknisiId = (int) ($validated['teknisi_id'] ?? $order->teknisi_id ?? 0);
+
+        if ($teknisiId <= 0) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Pesanan belum memiliki teknisi yang ditugaskan.',
+            ], 422);
+        }
+
+        if ($pelangganId <= 0) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Pelanggan pada pesanan ini tidak valid.',
+            ], 422);
+        }
+
         $skor = (int) $validated['skor'];
         $now = now();
 
@@ -576,6 +591,7 @@ class OrderController extends Controller
             ->first();
 
         if ($rating) {
+            $rating->rating_rata = $result['rating_rata'];
             $rating->rating_rata_teknisi = $result['rating_rata'];
         }
 

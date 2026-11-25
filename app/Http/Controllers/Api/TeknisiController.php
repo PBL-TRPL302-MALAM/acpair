@@ -44,6 +44,8 @@ class TeknisiController extends Controller
             ->where('status', 'selesai')
             ->count();
 
+        $teknisiRatingRata = (float) ($teknisi->rating_rata ?? 0.0);
+
         $orderColumns = [
             'orders.id',
             'orders.pelanggan_id',
@@ -62,20 +64,26 @@ class TeknisiController extends Controller
             'orders.created_at',
             'pelanggan.nama as nama_pelanggan',
             'pelanggan.no_telepon as no_telepon_pelanggan',
+            'pelanggan.foto_profil as foto_profil_pelanggan',
             'layanan.nama_layanan',
             'layanan.harga as harga_layanan',
             'unit_ac.jenis_ac',
             'unit_ac.merek',
             'unit_ac.kapasitas_pk',
+            'rating_ulasan.id as rating_id',
+            'rating_ulasan.skor',
+            'rating_ulasan.ulasan',
+            'rating_ulasan.created_at as rating_created_at',
         ];
 
-        $formatOrder = static function (object $order): object {
-            $order->estimasi_biaya = (float) (
+        $formatOrder = static function (object $order) use ($teknisiRatingRata): object {
+            $order->biaya_final = (float) (
                 $order->biaya_final
                 ?? $order->biaya_utama
                 ?? $order->harga_layanan
                 ?? 0
             );
+            $order->estimasi_biaya = $order->biaya_final;
 
             $pembayaran = DB::table('pembayaran')
                 ->select('id', 'status', 'transaction_id')
@@ -94,21 +102,30 @@ class TeknisiController extends Controller
             $order->status_pembayaran = $hasSettlement ? 'settlement' : 'belum_lunas';
             $order->transaction_id = $pembayaran?->transaction_id;
 
-            $rating = DB::table('rating_ulasan')
-                ->select('id', 'skor', 'ulasan', 'created_at')
-                ->where('order_id', $order->id)
-                ->first();
+            $order->skor = $order->skor !== null ? (int) $order->skor : null;
+            $order->ulasan = $order->ulasan !== null ? (string) $order->ulasan : null;
+            $order->sudah_dinilai = $order->skor !== null;
+            $order->rating_rata = $teknisiRatingRata;
 
-            $order->sudah_dinilai = (bool) $rating;
-            $order->rating = $rating;
+            if ($order->skor !== null) {
+                $order->rating = (object) [
+                    'id' => $order->rating_id,
+                    'skor' => $order->skor,
+                    'ulasan' => $order->ulasan,
+                    'created_at' => $order->rating_created_at,
+                ];
+            } else {
+                $order->rating = null;
+            }
 
             return $order;
         };
 
         $pesananTersedia = DB::table('orders')
-            ->join('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
-            ->join('layanan', 'orders.layanan_id', '=', 'layanan.id')
+            ->leftJoin('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
+            ->leftJoin('layanan', 'orders.layanan_id', '=', 'layanan.id')
             ->leftJoin('unit_ac', 'orders.unit_ac_id', '=', 'unit_ac.id')
+            ->leftJoin('rating_ulasan', 'rating_ulasan.order_id', '=', 'orders.id')
             ->select($orderColumns)
             ->where('orders.status', 'menunggu_teknisi')
             ->orderByDesc('orders.id')
@@ -116,9 +133,10 @@ class TeknisiController extends Controller
             ->map($formatOrder);
 
         $pesananAktif = DB::table('orders')
-            ->join('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
-            ->join('layanan', 'orders.layanan_id', '=', 'layanan.id')
+            ->leftJoin('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
+            ->leftJoin('layanan', 'orders.layanan_id', '=', 'layanan.id')
             ->leftJoin('unit_ac', 'orders.unit_ac_id', '=', 'unit_ac.id')
+            ->leftJoin('rating_ulasan', 'rating_ulasan.order_id', '=', 'orders.id')
             ->select($orderColumns)
             ->where('orders.teknisi_id', $id)
             ->whereIn('orders.status', ['diterima', 'menuju_lokasi', 'dikerjakan'])
@@ -127,9 +145,10 @@ class TeknisiController extends Controller
             ->map($formatOrder);
 
         $riwayatPesanan = DB::table('orders')
-            ->join('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
-            ->join('layanan', 'orders.layanan_id', '=', 'layanan.id')
+            ->leftJoin('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
+            ->leftJoin('layanan', 'orders.layanan_id', '=', 'layanan.id')
             ->leftJoin('unit_ac', 'orders.unit_ac_id', '=', 'unit_ac.id')
+            ->leftJoin('rating_ulasan', 'rating_ulasan.order_id', '=', 'orders.id')
             ->select($orderColumns)
             ->where('orders.teknisi_id', $id)
             ->whereIn('orders.status', ['selesai', 'dibatalkan'])
@@ -141,25 +160,33 @@ class TeknisiController extends Controller
             'success' => true,
             'data' => [
                 'teknisi' => $teknisi,
+                'rating_rata' => $teknisiRatingRata,
                 'jumlah_pesanan_masuk' => $jumlahPesananMasuk,
                 'jumlah_proses' => $jumlahProses,
                 'jumlah_selesai' => $jumlahSelesai,
                 'pesanan_tersedia' => $pesananTersedia,
                 'pesanan_aktif' => $pesananAktif,
                 'riwayat_pesanan' => $riwayatPesanan,
+                'riwayat' => $riwayatPesanan,
             ],
         ]);
     }
 
     public function orders(int $id): JsonResponse
     {
-        $exists = DB::table('teknisi')->where('id', $id)->exists();
-        if (! $exists) {
+        $teknisi = DB::table('teknisi')
+            ->select('id', 'nama', 'rating_rata', 'status_ketersediaan')
+            ->where('id', $id)
+            ->first();
+
+        if (! $teknisi) {
             return response()->json([
                 'success' => false,
                 'message' => 'Teknisi tidak ditemukan',
             ], 404);
         }
+
+        $teknisiRatingRata = (float) ($teknisi->rating_rata ?? 0.0);
 
         $jumlahProses = DB::table('orders')
             ->where('teknisi_id', $id)
@@ -189,15 +216,26 @@ class TeknisiController extends Controller
             'orders.created_at',
             'pelanggan.nama as nama_pelanggan',
             'pelanggan.no_telepon as no_telepon_pelanggan',
+            'pelanggan.foto_profil as foto_profil_pelanggan',
             'layanan.nama_layanan',
             'layanan.harga as harga_layanan',
             'unit_ac.jenis_ac',
             'unit_ac.merek',
             'unit_ac.kapasitas_pk',
+            'rating_ulasan.id as rating_id',
+            'rating_ulasan.skor',
+            'rating_ulasan.ulasan',
+            'rating_ulasan.created_at as rating_created_at',
         ];
 
-        $formatOrder = static function (object $order): object {
-            $order->estimasi_biaya = (float) ($order->biaya_final ?? $order->biaya_utama ?? $order->harga_layanan ?? 0);
+        $formatOrder = static function (object $order) use ($teknisiRatingRata): object {
+            $order->biaya_final = (float) (
+                $order->biaya_final
+                ?? $order->biaya_utama
+                ?? $order->harga_layanan
+                ?? 0
+            );
+            $order->estimasi_biaya = $order->biaya_final;
 
             $pembayaran = DB::table('pembayaran')
                 ->select('id', 'status', 'transaction_id')
@@ -216,21 +254,30 @@ class TeknisiController extends Controller
             $order->status_pembayaran = $hasSettlement ? 'settlement' : 'belum_lunas';
             $order->transaction_id = $pembayaran?->transaction_id;
 
-            $rating = DB::table('rating_ulasan')
-                ->select('id', 'skor', 'ulasan', 'created_at')
-                ->where('order_id', $order->id)
-                ->first();
+            $order->skor = $order->skor !== null ? (int) $order->skor : null;
+            $order->ulasan = $order->ulasan !== null ? (string) $order->ulasan : null;
+            $order->sudah_dinilai = $order->skor !== null;
+            $order->rating_rata = $teknisiRatingRata;
 
-            $order->sudah_dinilai = (bool) $rating;
-            $order->rating = $rating;
+            if ($order->skor !== null) {
+                $order->rating = (object) [
+                    'id' => $order->rating_id,
+                    'skor' => $order->skor,
+                    'ulasan' => $order->ulasan,
+                    'created_at' => $order->rating_created_at,
+                ];
+            } else {
+                $order->rating = null;
+            }
 
             return $order;
         };
 
         $pesananAktif = DB::table('orders')
-            ->join('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
-            ->join('layanan', 'orders.layanan_id', '=', 'layanan.id')
+            ->leftJoin('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
+            ->leftJoin('layanan', 'orders.layanan_id', '=', 'layanan.id')
             ->leftJoin('unit_ac', 'orders.unit_ac_id', '=', 'unit_ac.id')
+            ->leftJoin('rating_ulasan', 'rating_ulasan.order_id', '=', 'orders.id')
             ->select($orderColumns)
             ->where('orders.teknisi_id', $id)
             ->whereIn('orders.status', ['diterima', 'menuju_lokasi', 'dikerjakan'])
@@ -239,9 +286,10 @@ class TeknisiController extends Controller
             ->map($formatOrder);
 
         $riwayatPesanan = DB::table('orders')
-            ->join('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
-            ->join('layanan', 'orders.layanan_id', '=', 'layanan.id')
+            ->leftJoin('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
+            ->leftJoin('layanan', 'orders.layanan_id', '=', 'layanan.id')
             ->leftJoin('unit_ac', 'orders.unit_ac_id', '=', 'unit_ac.id')
+            ->leftJoin('rating_ulasan', 'rating_ulasan.order_id', '=', 'orders.id')
             ->select($orderColumns)
             ->where('orders.teknisi_id', $id)
             ->whereIn('orders.status', ['selesai', 'dibatalkan'])
@@ -251,11 +299,88 @@ class TeknisiController extends Controller
 
         return response()->json([
             'success' => true,
+            'message' => 'Data pesanan teknisi berhasil diambil',
             'data' => [
+                'teknisi' => $teknisi,
+                'rating_rata' => $teknisiRatingRata,
                 'jumlah_proses' => $jumlahProses,
                 'jumlah_selesai' => $jumlahSelesai,
                 'pesanan_aktif' => $pesananAktif,
                 'riwayat_pesanan' => $riwayatPesanan,
+                'riwayat' => $riwayatPesanan,
+            ],
+        ]);
+    }
+
+    public function riwayat(int $id): JsonResponse
+    {
+        return $this->orders($id);
+    }
+
+    public function rating(int $id): JsonResponse
+    {
+        $teknisi = DB::table('teknisi')
+            ->select('id', 'nama', 'rating_rata')
+            ->where('id', $id)
+            ->first();
+
+        if (! $teknisi) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Teknisi tidak ditemukan',
+            ], 404);
+        }
+
+        $avgSkor = (float) DB::table('rating_ulasan')
+            ->where('teknisi_id', $id)
+            ->avg('skor');
+        $ratingRata = round($avgSkor, 1);
+
+        if ((float) ($teknisi->rating_rata ?? 0) !== $ratingRata && $ratingRata > 0) {
+            DB::table('teknisi')
+                ->where('id', $id)
+                ->update(['rating_rata' => $ratingRata]);
+            $teknisi->rating_rata = $ratingRata;
+        }
+
+        $totalUlasan = DB::table('rating_ulasan')
+            ->where('teknisi_id', $id)
+            ->count();
+
+        $daftarRating = DB::table('rating_ulasan')
+            ->leftJoin('pelanggan', 'rating_ulasan.pelanggan_id', '=', 'pelanggan.id')
+            ->leftJoin('orders', 'rating_ulasan.order_id', '=', 'orders.id')
+            ->leftJoin('layanan', 'orders.layanan_id', '=', 'layanan.id')
+            ->select(
+                'rating_ulasan.id',
+                'rating_ulasan.order_id',
+                'rating_ulasan.pelanggan_id',
+                'rating_ulasan.teknisi_id',
+                'rating_ulasan.skor',
+                'rating_ulasan.ulasan',
+                'rating_ulasan.created_at',
+                'pelanggan.nama as nama_pelanggan',
+                'pelanggan.foto_profil as foto_profil_pelanggan',
+                'layanan.nama_layanan'
+            )
+            ->where('rating_ulasan.teknisi_id', $id)
+            ->orderByDesc('rating_ulasan.created_at')
+            ->orderByDesc('rating_ulasan.id')
+            ->get();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Daftar rating dan ulasan teknisi berhasil diambil',
+            'data' => [
+                'teknisi_id' => $id,
+                'nama_teknisi' => $teknisi->nama,
+                'rating_rata' => (float) ($teknisi->rating_rata ?? $ratingRata),
+                'total_ulasan' => $totalUlasan,
+                'jumlah_ulasan' => $totalUlasan,
+                'ratings' => $daftarRating,
+                'rating_ulasan' => $daftarRating,
+                'riwayat_ulasan' => $daftarRating,
+                'daftar_ulasan' => $daftarRating,
             ],
         ]);
     }
