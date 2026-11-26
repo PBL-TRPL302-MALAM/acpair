@@ -271,14 +271,14 @@
                         @if ($teknisi->dokumen_verifikasi)
                             <div class="flex items-center gap-2">
                                 <a
-                                    href="{{ asset('storage/' . ltrim($teknisi->dokumen_verifikasi, '/')) }}"
+                                    href="{{ asset($teknisi->dokumen_verifikasi) }}"
                                     target="_blank"
                                     class="px-2.5 py-1 rounded-lg border border-[#E2E8F0] text-[11px] font-bold text-slate-700 hover:bg-slate-50"
                                 >
                                     Lihat Full
                                 </a>
                                 <a
-                                    href="{{ asset('storage/' . ltrim($teknisi->dokumen_verifikasi, '/')) }}"
+                                    href="{{ asset($teknisi->dokumen_verifikasi) }}"
                                     download
                                     class="px-2.5 py-1 rounded-lg border border-[#E2E8F0] text-[11px] font-bold text-slate-700 hover:bg-slate-50"
                                 >
@@ -288,12 +288,12 @@
                         @endif
                     </div>
 
-                    <div class="relative rounded-xl overflow-hidden bg-slate-100 border border-slate-200 h-52 flex items-center justify-center">
+                    <div class="relative rounded-xl overflow-hidden bg-slate-100 border border-slate-200 min-h-[14rem] max-h-96 flex items-center justify-center p-2">
                         @if ($teknisi->dokumen_verifikasi)
                             <img
-                                src="{{ asset('storage/' . ltrim($teknisi->dokumen_verifikasi, '/')) }}"
+                                src="{{ asset($teknisi->dokumen_verifikasi) }}"
                                 alt="Dokumen Verifikasi {{ $teknisi->nama }}"
-                                class="w-full h-full object-cover"
+                                class="w-full max-h-88 object-contain rounded-lg"
                                 onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';"
                             >
                         @endif

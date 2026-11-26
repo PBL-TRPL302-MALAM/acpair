@@ -77,18 +77,33 @@ class AuthController extends Controller
             'pin' => ['required', 'digits:6'],
             'domisili_kota' => ['nullable', 'string', 'max:100'],
             'kompetensi' => ['nullable', 'string'],
+            'dokumen_verifikasi' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:5120'],
         ]);
+
+        $dokumenPath = null;
+        if ($request->hasFile('dokumen_verifikasi')) {
+            $file = $request->file('dokumen_verifikasi');
+            if ($file->isValid()) {
+                $targetDir = public_path('uploads/verifikasi');
+                if (!file_exists($targetDir)) {
+                    mkdir($targetDir, 0755, true);
+                }
+                $filename = time() . '_' . $file->getClientOriginalName();
+                $file->move($targetDir, $filename);
+                $dokumenPath = 'uploads/verifikasi/' . $filename;
+            }
+        }
 
         $now = now();
 
-        $teknisiId = DB::transaction(function () use ($validated, $now): int {
+        $teknisiId = DB::transaction(function () use ($validated, $dokumenPath, $now): int {
             $id = DB::table('teknisi')->insertGetId([
                 'no_telepon' => $validated['no_telepon'],
                 'pin_hash' => Hash::make($validated['pin']),
                 'nama' => $validated['nama'],
                 'domisili_kota' => $validated['domisili_kota'] ?? null,
                 'kompetensi' => $validated['kompetensi'] ?? null,
-                'dokumen_verifikasi' => null,
+                'dokumen_verifikasi' => $dokumenPath,
                 'status_verifikasi' => 'menunggu',
                 'status_ketersediaan' => 'offline',
                 'latitude' => null,

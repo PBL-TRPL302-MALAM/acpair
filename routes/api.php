@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\LayananController;
+use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\PelangganController;
 use App\Http\Controllers\Api\TeknisiController;
@@ -10,6 +11,7 @@ use App\Http\Controllers\Api\UnitAcController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/layanan', [LayananController::class, 'index']);
+Route::get('/notifications', [NotificationController::class, 'index']);
 
 Route::prefix('auth')->group(function (): void {
     Route::post('/register/pelanggan', [AuthController::class, 'registerPelanggan']);
