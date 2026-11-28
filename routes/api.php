@@ -17,6 +17,7 @@ Route::prefix('auth')->group(function (): void {
     Route::post('/register/pelanggan', [AuthController::class, 'registerPelanggan']);
     Route::post('/register/teknisi', [AuthController::class, 'registerTeknisi']);
     Route::post('/login', [AuthController::class, 'login']);
+    Route::post('/teknisi/status', [AuthController::class, 'checkTeknisiStatus']);
 });
 
 Route::prefix('pelanggan')->group(function (): void {
@@ -55,6 +56,10 @@ Route::patch('/temuan/{id}/respon', [TemuanController::class, 'respon'])
     ->whereNumber('id');
 
 Route::prefix('teknisi')->group(function (): void {
+    Route::post('/{id}/reapply', [TeknisiController::class, 'reapply'])
+        ->whereNumber('id');
+    Route::get('/{id}/status', [TeknisiController::class, 'status'])
+        ->whereNumber('id');
     Route::get('/{id}/dashboard', [TeknisiController::class, 'dashboard'])
         ->whereNumber('id');
     Route::get('/{id}/orders', [TeknisiController::class, 'orders'])

@@ -62,42 +62,31 @@
             </div>
         </div>
 
-        <!-- Action Buttons: Tolak Verifikasi & Setujui Teknisi -->
-        <div class="flex flex-wrap items-center gap-3">
-            <form method="POST" action="{{ route('admin.teknisi.verifikasi', $teknisi->id) }}" onsubmit="this.querySelector('[name=catatan]').value = document.getElementById('catatanVerifikasi')?.value || '';">
-                @csrf
-                <input type="hidden" name="status_verifikasi" value="ditolak">
-                <input type="hidden" name="redirect_to" value="show">
-                <input type="hidden" name="catatan" value="">
-                <button
-                    type="submit"
-                    class="px-4 py-2.5 rounded-xl border border-red-300 bg-white hover:bg-red-50 text-red-600 font-bold text-xs transition inline-flex items-center gap-1.5"
+        <!-- Navigation / Quick Jump -->
+        <div class="flex flex-wrap items-center gap-2.5">
+            <a
+                href="{{ route('admin.teknisi.index') }}"
+                class="px-4 py-2 rounded-xl border border-[#E2E8F0] bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs transition inline-flex items-center gap-1.5"
+            >
+                <span>←</span>
+                <span>Kembali ke Daftar</span>
+            </a>
+            @if ($teknisi->status_verifikasi === 'menunggu')
+                <a
+                    href="#panelVerifikasi"
+                    class="px-4 py-2 rounded-xl bg-[#0B63B8] hover:bg-[#095299] text-white font-bold text-xs shadow-xs transition inline-flex items-center gap-1.5"
                 >
-                    <span>✕</span>
-                    <span>Tolak Verifikasi</span>
-                </button>
-            </form>
-
-            <form method="POST" action="{{ route('admin.teknisi.verifikasi', $teknisi->id) }}" onsubmit="this.querySelector('[name=catatan]').value = document.getElementById('catatanVerifikasi')?.value || '';">
-                @csrf
-                <input type="hidden" name="status_verifikasi" value="disetujui">
-                <input type="hidden" name="redirect_to" value="show">
-                <input type="hidden" name="catatan" value="">
-                <button
-                    type="submit"
-                    class="px-5 py-2.5 rounded-xl bg-[#0B63B8] hover:bg-[#095299] text-white font-bold text-xs shadow-xs transition inline-flex items-center gap-1.5"
-                >
-                    <span>✓</span>
-                    <span>Setujui Teknisi</span>
-                </button>
-            </form>
+                    <span>Tinjau & Putuskan Verifikasi</span>
+                    <span>↓</span>
+                </a>
+            @endif
         </div>
     </div>
 
     <!-- 2-Column Layout: Left (Informasi Personal & Catatan) / Right (Pemeriksaan Legalitas & Dokumen) -->
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <!-- Left Column (5 cols) -->
-        <div class="lg:col-span-5 space-y-6">
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <!-- Left Column (5 cols on lg, 6 cols on xl) -->
+        <div class="lg:col-span-5 xl:col-span-6 min-w-0 space-y-6">
             <!-- Card: Informasi Personal -->
             <div class="bg-white rounded-2xl border border-[#E2E8F0] p-6">
                 <div class="flex items-center justify-between mb-5">
@@ -170,78 +159,179 @@
                 </div>
             </div>
 
-            <!-- Card: Catatan Internal & Alasan Penolakan -->
-            <div class="bg-white rounded-2xl border border-[#E2E8F0] p-6">
-                <div class="flex items-center gap-2 mb-2">
-                    <svg class="w-4 h-4 text-red-500" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>
-                    </svg>
-                    <h2 class="text-sm font-extrabold text-slate-900">Catatan Internal & Alasan Penolakan</h2>
+            <!-- Card: Keputusan Verifikasi & Catatan Internal -->
+            <div id="panelVerifikasi" class="bg-white rounded-2xl border border-[#E2E8F0] p-6">
+                <div class="flex items-center justify-between gap-2 mb-3">
+                    <div class="flex items-center gap-2">
+                        <svg class="w-4 h-4 text-[#0B63B8]" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>
+                        </svg>
+                        <h2 class="text-sm font-extrabold text-slate-900">Keputusan Verifikasi & Catatan Internal</h2>
+                    </div>
+                    <span class="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold border {{ $statusBadge['class'] }}">
+                        {{ $statusBadge['label'] }}
+                    </span>
                 </div>
+
+                @if ($teknisi->status_verifikasi !== 'menunggu')
+                    <div class="p-4 rounded-xl border mb-4 {{ $teknisi->status_verifikasi === 'disetujui' ? 'bg-emerald-50/60 border-emerald-200' : 'bg-red-50/70 border-red-200' }}">
+                        <div class="flex items-center justify-between gap-2 mb-1.5">
+                            <span class="text-xs font-extrabold {{ $teknisi->status_verifikasi === 'disetujui' ? 'text-emerald-800' : 'text-red-800' }}">
+                                {{ $teknisi->status_verifikasi === 'disetujui' ? '✓ Akun Teknisi Telah Disetujui' : '✕ Verifikasi Teknisi Ditolak' }}
+                            </span>
+                            @if (!empty($verifikasiTerakhir?->created_at))
+                                <span class="text-[10.5px] font-semibold text-slate-500">
+                                    {{ $verifikasiTerakhir->created_at }}
+                                </span>
+                            @endif
+                        </div>
+
+                        @if (!empty($catatanVerifikasiTerakhir))
+                            <div class="mt-2 p-2.5 rounded-lg bg-white/85 border border-slate-200/80 text-xs text-slate-800">
+                                <span class="text-[10.5px] font-bold uppercase tracking-wide text-slate-500 block mb-0.5">Catatan / Alasan Verifikator:</span>
+                                <p class="font-semibold">{{ $catatanVerifikasiTerakhir }}</p>
+                            </div>
+                        @elseif (!empty($verifikasiTerakhir?->keterangan))
+                            <p class="text-[11px] text-slate-600 mt-1">{{ $verifikasiTerakhir->keterangan }}</p>
+                        @else
+                            <p class="text-[11px] text-slate-600 mt-1">Status verifikasi telah diputuskan oleh Admin.</p>
+                        @endif
+                    </div>
+
+                    <details class="group" @if($errors->has('catatan')) open @endif>
+                        <summary class="cursor-pointer select-none inline-flex items-center gap-1.5 text-xs font-bold text-[#0B63B8] hover:underline">
+                            <span>Ubah Status Verifikasi</span>
+                            <span class="text-[10px] text-slate-400 group-open:hidden">(Tampilkan form)</span>
+                        </summary>
+                        <div class="mt-4 pt-4 border-t border-slate-100">
+                @endif
+
                 <p class="text-[11.5px] text-slate-500 leading-relaxed mb-3">
-                    Jika dokumen buram, terpotong, atau sertifikasi kedaluwarsa, pilih template alasan di bawah atau tulis catatan verifikator:
+                    Pilih template alasan atau tulis catatan verifikator di bawah. <strong class="text-red-600">Wajib diisi</strong> apabila menolak verifikasi teknisi:
                 </p>
 
                 <div class="flex flex-wrap gap-1.5 mb-3">
                     <button
                         type="button"
-                        onclick="document.getElementById('catatanVerifikasi').value = 'Foto dokumen KTP/Sertifikat buram atau silau, mohon unggah ulang.'"
-                        class="px-2.5 py-1 rounded-lg bg-[#F8FAFC] hover:bg-slate-100 border border-[#E2E8F0] text-[10.5px] font-bold text-slate-700"
+                        onclick="setCatatanTemplate('Foto dokumen KTP/Sertifikat buram atau silau, mohon unggah ulang.')"
+                        class="px-2.5 py-1 rounded-lg bg-[#F8FAFC] hover:bg-slate-100 border border-[#E2E8F0] text-[10.5px] font-bold text-slate-700 cursor-pointer"
                     >
                         + Foto KTP Buram / Silau
                     </button>
                     <button
                         type="button"
-                        onclick="document.getElementById('catatanVerifikasi').value = 'Masa berlaku sertifikat kompetensi telah kedaluwarsa.'"
-                        class="px-2.5 py-1 rounded-lg bg-[#F8FAFC] hover:bg-slate-100 border border-[#E2E8F0] text-[10.5px] font-bold text-slate-700"
+                        onclick="setCatatanTemplate('Masa berlaku sertifikat kompetensi telah kedaluwarsa.')"
+                        class="px-2.5 py-1 rounded-lg bg-[#F8FAFC] hover:bg-slate-100 border border-[#E2E8F0] text-[10.5px] font-bold text-slate-700 cursor-pointer"
                     >
                         + Masa Berlaku Kadaluwarsa
                     </button>
                     <button
                         type="button"
-                        onclick="document.getElementById('catatanVerifikasi').value = 'Dokumen tidak sesuai dengan identitas nama pendaftar.'"
-                        class="px-2.5 py-1 rounded-lg bg-[#F8FAFC] hover:bg-slate-100 border border-[#E2E8F0] text-[10.5px] font-bold text-slate-700"
+                        onclick="setCatatanTemplate('Dokumen tidak sesuai dengan identitas nama pendaftar.')"
+                        class="px-2.5 py-1 rounded-lg bg-[#F8FAFC] hover:bg-slate-100 border border-[#E2E8F0] text-[10.5px] font-bold text-slate-700 cursor-pointer"
                     >
                         + Dokumen Tidak Sesuai Identitas
                     </button>
                 </div>
 
-                <form method="POST" action="{{ route('admin.teknisi.verifikasi', $teknisi->id) }}" class="space-y-3">
+                <form id="formVerifikasiTeknisi" method="POST" action="{{ route('admin.teknisi.verifikasi', $teknisi->id) }}" class="space-y-3" onsubmit="return validateVerifikasiForm(event);">
                     @csrf
                     <input type="hidden" name="redirect_to" value="show">
-                    <textarea
-                        id="catatanVerifikasi"
-                        name="catatan"
-                        rows="3"
-                        placeholder="Ketik rincian alasan penolakan atau catatan internal verifikator di sini..."
-                        class="w-full p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-xs text-slate-800 focus:outline-none focus:bg-white focus:border-[#0B63B8]"
-                    ></textarea>
+                    <div>
+                        <textarea
+                            id="catatanVerifikasi"
+                            name="catatan"
+                            rows="3"
+                            oninput="clearCatatanError()"
+                            placeholder="Ketik rincian alasan penolakan atau catatan internal verifikator di sini (wajib diisi jika menolak)..."
+                            class="w-full p-3 rounded-xl bg-[#F8FAFC] border {{ $errors->has('catatan') ? 'border-red-400 bg-red-50/40' : 'border-[#E2E8F0]' }} text-xs text-slate-800 focus:outline-none focus:bg-white focus:border-[#0B63B8]"
+                        >{{ old('catatan') }}</textarea>
 
-                    <div class="flex items-center gap-2">
+                        <p id="catatanClientError" class="hidden mt-1.5 text-[11px] font-bold text-red-600">
+                            Alasan penolakan / catatan internal wajib diisi sebelum menolak teknisi.
+                        </p>
+                        @error('catatan')
+                            <p class="mt-1.5 text-[11px] font-bold text-red-600">{{ $message }}</p>
+                        @enderror
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2.5 pt-1">
                         <button
                             type="submit"
                             name="status_verifikasi"
                             value="disetujui"
-                            class="px-4 py-2 rounded-xl bg-[#EBF4FF] hover:bg-blue-100 text-[#0B63B8] text-xs font-extrabold transition"
+                            class="px-4 py-2.5 rounded-xl bg-[#0B63B8] hover:bg-[#095299] text-white text-xs font-extrabold shadow-2xs transition inline-flex items-center gap-1.5 cursor-pointer"
                         >
-                            Simpan & Setujui
+                            <span>✓</span>
+                            <span>Setujui Teknisi</span>
                         </button>
                         <button
                             type="submit"
                             name="status_verifikasi"
                             value="ditolak"
-                            class="px-4 py-2 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 text-xs font-extrabold transition"
+                            class="px-4 py-2.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-600 text-xs font-extrabold transition inline-flex items-center gap-1.5 cursor-pointer"
                         >
-                            Simpan & Tolak
+                            <span>✕</span>
+                            <span>Tolak Verifikasi</span>
                         </button>
                     </div>
                 </form>
+
+                @if ($teknisi->status_verifikasi !== 'menunggu')
+                        </div>
+                    </details>
+                @endif
             </div>
+
+            <script>
+                function setCatatanTemplate(text) {
+                    const textarea = document.getElementById('catatanVerifikasi');
+                    if (!textarea) return;
+                    textarea.value = text;
+                    clearCatatanError();
+                    textarea.focus();
+                }
+
+                function clearCatatanError() {
+                    const textarea = document.getElementById('catatanVerifikasi');
+                    const errEl = document.getElementById('catatanClientError');
+                    if (errEl) errEl.classList.add('hidden');
+                    if (textarea) {
+                        textarea.classList.remove('border-red-400', 'bg-red-50/40');
+                    }
+                }
+
+                function validateVerifikasiForm(event) {
+                    const submitter = event.submitter;
+                    const actionValue = submitter ? submitter.value : '';
+                    if (actionValue === 'ditolak') {
+                        const textarea = document.getElementById('catatanVerifikasi');
+                        const errEl = document.getElementById('catatanClientError');
+                        const val = textarea ? textarea.value.trim() : '';
+                        if (val === '') {
+                            event.preventDefault();
+                            if (errEl) errEl.classList.remove('hidden');
+                            if (textarea) {
+                                textarea.classList.add('border-red-400', 'bg-red-50/40');
+                                textarea.focus();
+                            }
+                            return false;
+                        }
+                    }
+                    return true;
+                }
+            </script>
         </div>
 
-        <!-- Right Column (7 cols): Pemeriksaan Legalitas & Dokumen -->
-        <div class="lg:col-span-7 space-y-6">
+        <!-- Right Column (7 cols on lg, 6 cols on xl): Pemeriksaan Legalitas & Dokumen -->
+        <div class="lg:col-span-7 xl:col-span-6 min-w-0 space-y-6">
             <div class="bg-white rounded-2xl border border-[#E2E8F0] p-6">
+                @php
+                    $daftarDokumen = isset($dokumenList) && is_array($dokumenList)
+                        ? array_values(array_filter($dokumenList))
+                        : array_values(array_filter([$teknisi->dokumen_verifikasi ?? null]));
+                @endphp
+
                 <div class="flex items-center justify-between mb-5">
                     <div>
                         <div class="flex items-center gap-2">
@@ -255,81 +345,113 @@
                         </p>
                     </div>
                     <span class="px-2.5 py-1 rounded-lg bg-[#EBF4FF] text-[#0B63B8] text-[11px] font-bold">
-                        {{ $teknisi->dokumen_verifikasi ? 'Dokumen Terlampir' : 'Pemeriksaan Berkas' }}
+                        {{ count($daftarDokumen) > 0 ? count($daftarDokumen) . ' Dokumen Terlampir' : 'Pemeriksaan Berkas' }}
                     </span>
                 </div>
 
-                <!-- Dokumen 1: Berkas Dokumen Verifikasi Utama / KTP -->
-                <div class="rounded-2xl border border-[#E2E8F0] p-4 mb-4">
-                    <div class="flex items-center justify-between mb-3">
-                        <div class="flex items-center gap-2.5">
-                            <span class="w-6 h-6 rounded-md bg-[#EBF4FF] text-[#0B63B8] text-xs font-extrabold flex items-center justify-center">1</span>
-                            <span class="text-xs font-extrabold text-slate-900">
-                                Dokumen Identitas & Sertifikasi Teknisi ({{ $teknisi->dokumen_verifikasi ?: 'KTP & Kompetensi' }})
-                            </span>
-                        </div>
-                        @if ($teknisi->dokumen_verifikasi)
-                            <div class="flex items-center gap-2">
+                @forelse ($daftarDokumen as $index => $docPath)
+                    @php
+                        $nomor = $index + 1;
+                        $judulDokumen = $index === 0
+                            ? 'Dokumen Identitas Teknisi (e-KTP / Utama)'
+                            : ($index === 1 ? 'Dokumen Pendukung & Sertifikasi Kompetensi' : 'Dokumen Lampiran Tambahan #' . $nomor);
+                        $labelCheckbox = $index === 0
+                            ? 'Foto & identitas terbaca jelas sesuai formulir pendaftaran'
+                            : 'Sertifikat / dokumen pendukung sesuai dengan kompetensi teknisi';
+                    @endphp
+                    <div class="rounded-2xl border border-[#E2E8F0] p-4 mb-4">
+                        <div class="flex items-center justify-between gap-3 mb-3">
+                            <div class="flex items-center gap-2.5 min-w-0">
+                                <span class="w-6 h-6 rounded-md bg-[#EBF4FF] text-[#0B63B8] text-xs font-extrabold flex items-center justify-center shrink-0">{{ $nomor }}</span>
+                                <span class="text-xs font-extrabold text-slate-900 truncate" title="{{ $judulDokumen }} ({{ basename($docPath) }})">
+                                    {{ $judulDokumen }} ({{ basename($docPath) }})
+                                </span>
+                            </div>
+                            <div class="flex items-center gap-2 shrink-0">
                                 <a
-                                    href="{{ asset($teknisi->dokumen_verifikasi) }}"
+                                    href="{{ asset($docPath) }}"
                                     target="_blank"
                                     class="px-2.5 py-1 rounded-lg border border-[#E2E8F0] text-[11px] font-bold text-slate-700 hover:bg-slate-50"
                                 >
                                     Lihat Full
                                 </a>
                                 <a
-                                    href="{{ asset($teknisi->dokumen_verifikasi) }}"
+                                    href="{{ asset($docPath) }}"
                                     download
                                     class="px-2.5 py-1 rounded-lg border border-[#E2E8F0] text-[11px] font-bold text-slate-700 hover:bg-slate-50"
                                 >
                                     Download
                                 </a>
                             </div>
-                        @endif
-                    </div>
+                        </div>
 
-                    <div class="relative rounded-xl overflow-hidden bg-slate-100 border border-slate-200 min-h-[14rem] max-h-96 flex items-center justify-center p-2">
-                        @if ($teknisi->dokumen_verifikasi)
+                        <div class="relative rounded-xl overflow-hidden bg-slate-100 border border-slate-200 min-h-[12rem] max-h-72 flex items-center justify-center p-3">
                             <img
-                                src="{{ asset($teknisi->dokumen_verifikasi) }}"
-                                alt="Dokumen Verifikasi {{ $teknisi->nama }}"
-                                class="w-full max-h-88 object-contain rounded-lg"
+                                src="{{ asset($docPath) }}"
+                                alt="Dokumen Verifikasi {{ $nomor }} {{ $teknisi->nama }}"
+                                class="w-auto max-w-full max-h-64 object-contain rounded-lg"
                                 onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';"
                             >
-                        @endif
-                        <div class="{{ $teknisi->dokumen_verifikasi ? 'hidden' : 'flex' }} flex-col items-center justify-center text-center p-6">
-                            <div class="w-12 h-12 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-[#0B63B8] mb-2 shadow-2xs">
-                                <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" d="M10 6H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V8a2 2 0 00-2-2h-5m-4 0V5a2 2 0 114 0v1m-4 0a2 2 0 104 0"/>
-                                </svg>
+                            <div class="hidden flex-col items-center justify-center text-center p-6">
+                                <div class="w-12 h-12 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-[#0B63B8] mb-2 shadow-2xs">
+                                    <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M10 6H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V8a2 2 0 00-2-2h-5m-4 0V5a2 2 0 114 0v1m-4 0a2 2 0 104 0"/>
+                                    </svg>
+                                </div>
+                                <p class="text-xs font-extrabold text-slate-800">{{ $judulDokumen }} — {{ $teknisi->nama }}</p>
+                                <p class="text-[11px] text-slate-500 mt-0.5">
+                                    Path Berkas: <code class="text-[#0B63B8] font-semibold">{{ $docPath }}</code>
+                                </p>
                             </div>
-                            <p class="text-xs font-extrabold text-slate-800">Kartu Identitas & Sertifikasi — {{ $teknisi->nama }}</p>
-                            <p class="text-[11px] text-slate-500 mt-0.5">
-                                Path Berkas: <code class="text-[#0B63B8] font-semibold">{{ $teknisi->dokumen_verifikasi ?: 'Belum mengunggah file gambar' }}</code>
-                            </p>
+
+                            <div class="absolute bottom-3 left-3 px-3 py-1 rounded-md bg-slate-900/80 text-white text-[10.5px] font-bold">
+                                ✓ Berkas #{{ $nomor }} • {{ $teknisi->domisili_kota ?: 'Batam' }}
+                            </div>
                         </div>
 
-                        <div class="absolute bottom-3 left-3 px-3 py-1 rounded-md bg-slate-900/80 text-white text-[10.5px] font-bold">
-                            ✓ Identitas & Domisili ({{ $teknisi->domisili_kota ?: 'Batam' }})
+                        <div class="flex items-center justify-between mt-3 text-xs">
+                            <label class="inline-flex items-center gap-2 font-semibold text-slate-700">
+                                <input type="checkbox" checked class="rounded text-[#0B63B8]">
+                                <span>{{ $labelCheckbox }}</span>
+                            </label>
+                            <span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10.5px] font-bold border border-emerald-200">
+                                Valid
+                            </span>
                         </div>
                     </div>
-
-                    <div class="flex items-center justify-between mt-3 text-xs">
-                        <label class="inline-flex items-center gap-2 font-semibold text-slate-700">
-                            <input type="checkbox" checked class="rounded text-[#0B63B8]">
-                            <span>Foto & identitas terbaca jelas sesuai formulir pendaftaran</span>
-                        </label>
-                        <span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10.5px] font-bold border border-emerald-200">
-                            Valid
-                        </span>
+                @empty
+                    <div class="rounded-2xl border border-[#E2E8F0] p-4 mb-4">
+                        <div class="flex items-center justify-between mb-3">
+                            <div class="flex items-center gap-2.5">
+                                <span class="w-6 h-6 rounded-md bg-[#EBF4FF] text-[#0B63B8] text-xs font-extrabold flex items-center justify-center">1</span>
+                                <span class="text-xs font-extrabold text-slate-900">
+                                    Dokumen Identitas & Sertifikasi Teknisi (KTP & Kompetensi)
+                                </span>
+                            </div>
+                        </div>
+                        <div class="relative rounded-xl overflow-hidden bg-slate-100 border border-slate-200 min-h-[14rem] flex items-center justify-center p-2">
+                            <div class="flex flex-col items-center justify-center text-center p-6">
+                                <div class="w-12 h-12 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-[#0B63B8] mb-2 shadow-2xs">
+                                    <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M10 6H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V8a2 2 0 00-2-2h-5m-4 0V5a2 2 0 114 0v1m-4 0a2 2 0 104 0"/>
+                                    </svg>
+                                </div>
+                                <p class="text-xs font-extrabold text-slate-800">Kartu Identitas & Sertifikasi — {{ $teknisi->nama }}</p>
+                                <p class="text-[11px] text-slate-500 mt-0.5">
+                                    Path Berkas: <code class="text-[#0B63B8] font-semibold">Belum mengunggah file gambar</code>
+                                </p>
+                            </div>
+                        </div>
                     </div>
-                </div>
+                @endforelse
 
-                <!-- Dokumen 2: Sertifikat Kompetensi HVAC -->
+                <!-- Ringkasan Kompetensi Teknis HVAC -->
                 <div class="rounded-2xl border border-[#E2E8F0] p-4">
                     <div class="flex items-center justify-between mb-3">
                         <div class="flex items-center gap-2.5">
-                            <span class="w-6 h-6 rounded-md bg-[#EBF4FF] text-[#0B63B8] text-xs font-extrabold flex items-center justify-center">2</span>
+                            <span class="w-6 h-6 rounded-md bg-[#EBF4FF] text-[#0B63B8] text-xs font-extrabold flex items-center justify-center">
+                                {{ count($daftarDokumen) > 0 ? count($daftarDokumen) + 1 : 2 }}
+                            </span>
                             <span class="text-xs font-extrabold text-slate-900">
                                 Kompetensi Teknis Pendingin & Tata Udara
                             </span>

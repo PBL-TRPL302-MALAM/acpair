@@ -173,13 +173,13 @@
                 <thead>
                     <tr class="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
                         <th class="py-3.5 px-5">Foto & Nama Teknisi</th>
-                        <th class="py-3.5 px-4">No. Telepon / WhatsApp</th>
-                        <th class="py-3.5 px-4">Status Kerja</th>
-                        <th class="py-3.5 px-4">Status Verifikasi</th>
-                        <th class="py-3.5 px-4">Rating & Ulasan</th>
-                        <th class="py-3.5 px-4">Pesanan Selesai</th>
-                        <th class="py-3.5 px-4">Status Akun</th>
-                        <th class="py-3.5 px-5 text-right">Aksi</th>
+                        <th class="py-3.5 px-3.5 whitespace-nowrap">No. Telepon / WhatsApp</th>
+                        <th class="py-3.5 px-3.5 whitespace-nowrap">Status Kerja</th>
+                        <th class="py-3.5 px-3.5 whitespace-nowrap">Status Verifikasi</th>
+                        <th class="py-3.5 px-3.5 whitespace-nowrap">Rating & Ulasan</th>
+                        <th class="py-3.5 px-3.5 whitespace-nowrap">Pesanan Selesai</th>
+                        <th class="py-3.5 px-3.5 whitespace-nowrap">Status Akun</th>
+                        <th class="py-3.5 px-5 text-right whitespace-nowrap">Aksi</th>
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100 text-xs">
@@ -196,22 +196,23 @@
                             }
                             $isPending = $teknisi->status_verifikasi === 'menunggu';
                             $isApproved = $teknisi->status_verifikasi === 'disetujui';
+                            $isRejected = $teknisi->status_verifikasi === 'ditolak';
                         @endphp
                         <tr class="{{ $isPending ? 'bg-amber-50/35' : 'hover:bg-slate-50/70' }} transition">
                             <!-- Foto & Nama Teknisi -->
-                            <td class="py-4 px-5">
-                                <div class="flex items-center gap-3.5">
+                            <td class="py-3.5 px-5">
+                                <div class="flex items-center gap-3">
                                     <div class="w-10 h-10 rounded-full bg-[#EBF4FF] border border-blue-200 text-[#0B63B8] font-extrabold text-xs flex items-center justify-center shrink-0">
                                         {{ $tInitials }}
                                     </div>
-                                    <div>
-                                        <a href="{{ route('admin.teknisi.show', $teknisi->id) }}" class="font-extrabold text-slate-900 text-[13px] hover:text-[#0B63B8]">
+                                    <div class="min-w-0">
+                                        <a href="{{ route('admin.teknisi.show', $teknisi->id) }}" class="font-extrabold text-slate-900 text-[13px] hover:text-[#0B63B8] block truncate max-w-[220px]">
                                             {{ $teknisi->nama }}
                                         </a>
-                                        <div class="text-[11.5px] font-semibold text-[#0B63B8]">
+                                        <div class="text-[11.5px] font-semibold text-[#0B63B8] truncate max-w-[240px]" title="{{ $teknisi->kompetensi ?: 'Spesialis Servis & Cuci AC' }}">
                                             {{ $teknisi->kompetensi ?: 'Spesialis Servis & Cuci AC' }}
                                         </div>
-                                        <div class="text-[10.5px] text-slate-400">
+                                        <div class="text-[10.5px] text-slate-400 whitespace-nowrap">
                                             ID: TK-{{ str_pad((string) $teknisi->id, 4, '0', STR_PAD_LEFT) }} • {{ $teknisi->domisili_kota ?: 'Batam' }}
                                         </div>
                                     </div>
@@ -219,7 +220,7 @@
                             </td>
 
                             <!-- No Telepon / WhatsApp -->
-                            <td class="py-4 px-4">
+                            <td class="py-3.5 px-3.5 whitespace-nowrap">
                                 <a
                                     href="https://wa.me/{{ $waNumber }}"
                                     target="_blank"
@@ -234,7 +235,7 @@
                             </td>
 
                             <!-- Status Kerja -->
-                            <td class="py-4 px-4">
+                            <td class="py-3.5 px-3.5 whitespace-nowrap">
                                 @if ($teknisi->pesanan_aktif > 0)
                                     <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-[#EBF4FF] text-[#0B63B8] border border-blue-200">
                                         <span class="w-1.5 h-1.5 rounded-full bg-[#0B63B8]"></span>
@@ -254,12 +255,12 @@
                             </td>
 
                             <!-- Status Verifikasi -->
-                            <td class="py-4 px-4">
-                                @if ($teknisi->status_verifikasi === 'disetujui')
+                            <td class="py-3.5 px-3.5 whitespace-nowrap">
+                                @if ($isApproved)
                                     <span class="inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-bold bg-[#EBF4FF] text-[#0B63B8] border border-blue-200">
                                         ✓ Terverifikasi
                                     </span>
-                                @elseif ($teknisi->status_verifikasi === 'ditolak')
+                                @elseif ($isRejected)
                                     <span class="inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-bold bg-red-50 text-red-700 border border-red-200">
                                         ✕ Ditolak
                                     </span>
@@ -271,7 +272,7 @@
                             </td>
 
                             <!-- Rating & Ulasan -->
-                            <td class="py-4 px-4">
+                            <td class="py-3.5 px-3.5 whitespace-nowrap">
                                 @if ((float) $teknisi->rating_rata > 0)
                                     <div class="flex items-center gap-1 font-extrabold text-slate-900">
                                         <span class="text-amber-500">★</span>
@@ -284,13 +285,13 @@
                             </td>
 
                             <!-- Pesanan Selesai -->
-                            <td class="py-4 px-4">
+                            <td class="py-3.5 px-3.5 whitespace-nowrap">
                                 <span class="font-extrabold text-slate-900">{{ $teknisi->pesanan_selesai }}</span>
                                 <span class="text-slate-500">order</span>
                             </td>
 
                             <!-- Status Akun Toggle Aktif/Nonaktif -->
-                            <td class="py-4 px-4">
+                            <td class="py-3.5 px-3.5 whitespace-nowrap">
                                 <form method="POST" action="{{ route('admin.teknisi.toggleAkun', $teknisi->id) }}" class="inline">
                                     @csrf
                                     <button
@@ -309,39 +310,17 @@
                             </td>
 
                             <!-- Aksi -->
-                            <td class="py-4 px-5 text-right">
-                                <div class="inline-flex items-center justify-end gap-1.5 flex-wrap">
-                                    @if ($teknisi->status_verifikasi !== 'disetujui')
-                                        <form method="POST" action="{{ route('admin.teknisi.verifikasi', $teknisi->id) }}" class="inline">
-                                            @csrf
-                                            <input type="hidden" name="status_verifikasi" value="disetujui">
-                                            <button
-                                                type="submit"
-                                                class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition"
-                                            >
-                                                Setujui
-                                            </button>
-                                        </form>
-                                    @endif
-                                    @if ($teknisi->status_verifikasi !== 'ditolak')
-                                        <form method="POST" action="{{ route('admin.teknisi.verifikasi', $teknisi->id) }}" class="inline">
-                                            @csrf
-                                            <input type="hidden" name="status_verifikasi" value="ditolak">
-                                            <button
-                                                type="submit"
-                                                class="px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-[11px] font-bold transition"
-                                            >
-                                                Tolak
-                                            </button>
-                                        </form>
-                                    @endif
-                                    <a
-                                        href="{{ route('admin.teknisi.show', $teknisi->id) }}"
-                                        class="px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 text-[#0B63B8] text-[11px] font-extrabold transition"
-                                    >
-                                        Detail & Verifikasi
-                                    </a>
-                                </div>
+                            <td class="py-3.5 px-5 text-right whitespace-nowrap">
+                                <a
+                                    href="{{ route('admin.teknisi.show', $teknisi->id) }}"
+                                    title="Periksa dokumen KTP, sertifikat, dan kompetensi teknisi"
+                                    class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#0B63B8] hover:bg-[#095299] text-white text-[11px] font-extrabold shadow-2xs transition whitespace-nowrap"
+                                >
+                                    <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/>
+                                    </svg>
+                                    <span>Detail & Verifikasi</span>
+                                </a>
                             </td>
                         </tr>
                     @empty

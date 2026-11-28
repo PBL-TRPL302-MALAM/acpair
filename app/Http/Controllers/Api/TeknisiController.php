@@ -5,10 +5,174 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 
 class TeknisiController extends Controller
 {
+    public function reapply(Request $request, int $id): JsonResponse
+    {
+        $validated = $request->validate([
+            'nama' => ['nullable', 'string', 'max:255'],
+            'pin' => ['nullable', 'digits:6'],
+            'domisili_kota' => ['nullable', 'string', 'max:100'],
+            'kompetensi' => ['nullable', 'string'],
+            'dokumen_verifikasi' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:5120'],
+            'dokumen_pendukung' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:5120'],
+        ]);
+
+        $teknisi = DB::table('teknisi')
+            ->where('id', $id)
+            ->first();
+
+        if (! $teknisi) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Teknisi tidak ditemukan',
+            ], 404);
+        }
+
+        if ($teknisi->status_verifikasi !== 'ditolak') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Pengajuan ulang hanya dapat dilakukan jika status verifikasi ditolak.',
+            ], 422);
+        }
+
+        $uploaded = AuthController::storeUploadedTeknisiDocuments($request);
+        $primaryDokumen = $uploaded['primary'];
+        $secondaryDokumen = $uploaded['secondary'];
+        $finalPrimary = $primaryDokumen ?? $teknisi->dokumen_verifikasi;
+
+        $updateData = [
+            'nama' => isset($validated['nama']) && trim($validated['nama']) !== '' ? trim($validated['nama']) : $teknisi->nama,
+            'domisili_kota' => $validated['domisili_kota'] ?? $teknisi->domisili_kota,
+            'kompetensi' => $validated['kompetensi'] ?? $teknisi->kompetensi,
+            'dokumen_verifikasi' => $finalPrimary,
+            'status_verifikasi' => 'menunggu',
+        ];
+
+        if (! empty($validated['pin'])) {
+            $updateData['pin_hash'] = Hash::make($validated['pin']);
+        }
+
+        DB::transaction(function () use ($id, $teknisi, $updateData, $primaryDokumen, $secondaryDokumen): void {
+            DB::table('teknisi')
+                ->where('id', $id)
+                ->update($updateData);
+
+            $ketExtra = AuthController::buildDocumentLogSuffix($primaryDokumen, $secondaryDokumen);
+
+            DB::table('activity_log')->insert([
+                'aktor_tipe' => 'teknisi',
+                'aktor_id' => $id,
+                'aksi' => 'reapply_teknisi',
+                'keterangan' => "objek=teknisi#{$id}; hasil=berhasil; ket=Pengajuan ulang verifikasi teknisi ({$teknisi->no_telepon}) status dikembalikan ke menunggu{$ketExtra}",
+                'created_at' => now(),
+            ]);
+        });
+
+        $dokumenList = AuthController::syncTeknisiDocumentJson($id, $finalPrimary, $secondaryDokumen);
+        $updated = AuthController::fetchTeknisiProfile($id, $secondaryDokumen, $dokumenList);
+
+        return response()->json([
+            'success' => true,
+            'reapplied' => true,
+            'status_verifikasi' => 'menunggu',
+            'message' => 'Pengajuan ulang verifikasi berhasil dikirim, menunggu peninjauan Admin.',
+            'data' => $updated,
+        ]);
+    }
+
+    public function status(int $id): JsonResponse
+    {
+        $teknisi = DB::table('teknisi')
+            ->select(
+                'id',
+                'no_telepon',
+                'nama',
+                'domisili_kota',
+                'kompetensi',
+                'dokumen_verifikasi',
+                'status_verifikasi',
+                'status_ketersediaan',
+                'latitude',
+                'longitude',
+                'rating_rata',
+                'created_at'
+            )
+            ->where('id', $id)
+            ->first();
+
+        if (! $teknisi) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Teknisi tidak ditemukan',
+            ], 404);
+        }
+
+        $statusVerif = (string) ($teknisi->status_verifikasi ?? 'menunggu');
+
+        if ($statusVerif === 'disetujui') {
+            $token = Str::random(60);
+            Cache::put("auth_token_{$token}", [
+                'role' => 'teknisi',
+                'user_id' => $teknisi->id,
+                'no_telepon' => $teknisi->no_telepon,
+                'nama' => $teknisi->nama,
+            ], now()->addDays(7));
+
+            return response()->json([
+                'success' => true,
+                'status_verifikasi' => 'disetujui',
+                'teknisi_id' => $teknisi->id,
+                'token' => $token,
+                'message' => 'Akun teknisi telah disetujui.',
+                'data' => $teknisi,
+            ]);
+        }
+
+        if ($statusVerif === 'ditolak') {
+            $alasanPenolakan = null;
+            $log = DB::table('activity_log')
+                ->where(function ($q) use ($id): void {
+                    $q->where('keterangan', 'like', "objek=teknisi#{$id};%")
+                        ->orWhere('keterangan', 'like', "%teknisi#{$id}%");
+                })
+                ->where('aksi', 'verifikasi_teknisi_ditolak')
+                ->orderByDesc('id')
+                ->first();
+
+            if ($log && ! empty($log->keterangan) && preg_match('/\|\s*catatan=(.+)$/s', (string) $log->keterangan, $m)) {
+                $alasanPenolakan = trim($m[1]);
+            }
+
+            $message = $alasanPenolakan
+                ? "Verifikasi akun Anda ditolak: {$alasanPenolakan}"
+                : 'Verifikasi akun Anda ditolak oleh Admin. Silakan hubungi tim AcPair.';
+
+            return response()->json([
+                'success' => true,
+                'status_verifikasi' => 'ditolak',
+                'teknisi_id' => $teknisi->id,
+                'alasan_penolakan' => $alasanPenolakan,
+                'catatan' => $alasanPenolakan,
+                'message' => $message,
+                'data' => $teknisi,
+            ]);
+        }
+
+        return response()->json([
+            'success' => true,
+            'status_verifikasi' => 'menunggu',
+            'teknisi_id' => $teknisi->id,
+            'message' => 'Akun Anda masih menunggu verifikasi Admin.',
+            'data' => $teknisi,
+        ]);
+    }
+
     public function dashboard(int $id): JsonResponse
     {
         $teknisi = DB::table('teknisi')

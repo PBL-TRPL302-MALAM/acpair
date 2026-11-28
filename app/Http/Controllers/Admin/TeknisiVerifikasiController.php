@@ -204,12 +204,102 @@ class TeknisiVerifikasiController extends Controller
             ->limit(8)
             ->get();
 
+        $dokumenList = [];
+        if (!empty($teknisi->dokumen_verifikasi)) {
+            $rawPrimary = trim((string) $teknisi->dokumen_verifikasi);
+            if (str_starts_with($rawPrimary, '[')) {
+                $decoded = json_decode($rawPrimary, true);
+                if (is_array($decoded)) {
+                    foreach ($decoded as $item) {
+                        if (is_string($item) && trim($item) !== '') {
+                            $dokumenList[] = trim($item);
+                        }
+                    }
+                }
+            } elseif (str_contains($rawPrimary, '|')) {
+                foreach (explode('|', $rawPrimary) as $part) {
+                    if (trim($part) !== '') {
+                        $dokumenList[] = trim($part);
+                    }
+                }
+            } else {
+                $dokumenList[] = $rawPrimary;
+            }
+        }
+
+        $jsonDocFile = storage_path("app/dokumen_teknisi_{$id}.json");
+        if (file_exists($jsonDocFile)) {
+            $jsonContent = @json_decode((string) @file_get_contents($jsonDocFile), true);
+            if (is_array($jsonContent)) {
+                $candidates = [];
+                if (!empty($jsonContent['dokumen_verifikasi']) && is_string($jsonContent['dokumen_verifikasi'])) {
+                    $candidates[] = $jsonContent['dokumen_verifikasi'];
+                }
+                if (!empty($jsonContent['dokumen_pendukung']) && is_string($jsonContent['dokumen_pendukung'])) {
+                    $candidates[] = $jsonContent['dokumen_pendukung'];
+                }
+                if (!empty($jsonContent['dokumen_list']) && is_array($jsonContent['dokumen_list'])) {
+                    foreach ($jsonContent['dokumen_list'] as $d) {
+                        if (is_string($d)) {
+                            $candidates[] = $d;
+                        }
+                    }
+                }
+                foreach ($candidates as $cand) {
+                    $cand = trim($cand);
+                    if ($cand !== '' && !in_array($cand, $dokumenList, true)) {
+                        $dokumenList[] = $cand;
+                    }
+                }
+            }
+        }
+
+        foreach ($riwayatLog as $logItem) {
+            $ket = (string) ($logItem->keterangan ?? '');
+            if (preg_match('/dokumen_verifikasi=([^;\s]+)/', $ket, $m1)) {
+                $doc1 = trim($m1[1]);
+                if ($doc1 !== '' && !in_array($doc1, $dokumenList, true)) {
+                    $dokumenList[] = $doc1;
+                }
+            }
+            if (preg_match('/dokumen_pendukung=([^;\s]+)/', $ket, $m2)) {
+                $doc2 = trim($m2[1]);
+                if ($doc2 !== '' && !in_array($doc2, $dokumenList, true)) {
+                    $dokumenList[] = $doc2;
+                }
+            }
+        }
+
+        $verifikasiTerakhir = DB::table('activity_log')
+            ->where(function ($q) use ($id): void {
+                $q->where('keterangan', 'like', "objek=teknisi#{$id};%")
+                    ->orWhere('keterangan', 'like', "%teknisi#{$id}%");
+            })
+            ->whereIn('aksi', [
+                'verifikasi_teknisi_disetujui',
+                'verifikasi_teknisi_ditolak',
+                'aktifkan_akun_teknisi',
+                'nonaktifkan_akun_teknisi',
+            ])
+            ->orderByDesc('id')
+            ->first();
+
+        $catatanVerifikasiTerakhir = null;
+        if ($verifikasiTerakhir && ! empty($verifikasiTerakhir->keterangan)) {
+            if (preg_match('/\|\s*catatan=(.+)$/s', (string) $verifikasiTerakhir->keterangan, $mCat)) {
+                $catatanVerifikasiTerakhir = trim($mCat[1]);
+            }
+        }
+
         return view('admin.teknisi.show', [
             'teknisi' => $teknisi,
+            'dokumenList' => $dokumenList,
             'pesananSelesai' => $pesananSelesai,
             'pesananAktif' => $pesananAktif,
             'ulasanList' => $ulasanList,
             'riwayatLog' => $riwayatLog,
+            'verifikasiTerakhir' => $verifikasiTerakhir,
+            'catatanVerifikasiTerakhir' => $catatanVerifikasiTerakhir,
         ]);
     }
 
@@ -217,8 +307,20 @@ class TeknisiVerifikasiController extends Controller
     {
         $validated = $request->validate([
             'status_verifikasi' => ['required', 'in:disetujui,ditolak'],
-            'catatan' => ['nullable', 'string', 'max:500'],
+            'catatan' => ['nullable', 'string', 'max:500', 'required_if:status_verifikasi,ditolak'],
+        ], [
+            'catatan.required_if' => 'Alasan penolakan / catatan internal wajib diisi sebelum menolak teknisi.',
         ]);
+
+        $catatanTrimmed = trim((string) ($validated['catatan'] ?? ''));
+        if ($validated['status_verifikasi'] === 'ditolak' && $catatanTrimmed === '') {
+            return redirect()
+                ->back()
+                ->withInput()
+                ->withErrors([
+                    'catatan' => 'Alasan penolakan / catatan internal wajib diisi sebelum menolak teknisi.',
+                ]);
+        }
 
         $teknisi = DB::table('teknisi')
             ->select('id', 'nama', 'no_telepon', 'status_verifikasi')
@@ -233,8 +335,8 @@ class TeknisiVerifikasiController extends Controller
 
         $statusBaru = $validated['status_verifikasi'];
         $statusLama = $teknisi->status_verifikasi;
-        $catatan = isset($validated['catatan']) && trim($validated['catatan']) !== ''
-            ? ' | catatan=' . trim($validated['catatan'])
+        $catatan = $catatanTrimmed !== ''
+            ? ' | catatan=' . $catatanTrimmed
             : '';
         $adminId = (int) $request->session()->get('admin_id', 1);
 
@@ -257,16 +359,19 @@ class TeknisiVerifikasiController extends Controller
         });
 
         $label = $statusBaru === 'disetujui' ? 'disetujui' : 'ditolak';
+        $successMessage = $statusBaru === 'ditolak'
+            ? "Verifikasi teknisi {$teknisi->nama} berhasil ditolak dan alasan penolakan telah dicatat."
+            : "Status verifikasi teknisi {$teknisi->nama} berhasil {$label}.";
 
         if ($request->input('redirect_to') === 'show') {
             return redirect()
                 ->route('admin.teknisi.show', $id)
-                ->with('success', "Status verifikasi teknisi {$teknisi->nama} berhasil {$label}.");
+                ->with('success', $successMessage);
         }
 
         return redirect()
             ->route('admin.teknisi.index')
-            ->with('success', "Teknisi {$teknisi->nama} berhasil {$label}.");
+            ->with('success', $successMessage);
     }
 
     public function toggleAkun(Request $request, int $id): RedirectResponse
