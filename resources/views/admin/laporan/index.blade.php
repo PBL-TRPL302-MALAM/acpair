@@ -3,184 +3,279 @@
 @section('title', 'Laporan Kinerja Teknisi')
 @section('header_title', 'Laporan')
 @section('search_action', route('admin.laporan.index'))
-@section('search_placeholder', 'Cari nama teknisi, wilayah domisili, kompetensi...')
+@section('search_placeholder', 'Cari nama teknisi, wilayah, atau keahlian...')
 
 @section('content')
-    <!-- Page Heading -->
-    <div class="flex flex-wrap items-center justify-between gap-4 mb-6">
+    <!-- Judul Halaman -->
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
         <div>
-            <h1 class="text-2xl font-extrabold text-slate-900 tracking-tight">Laporan Kinerja Teknisi</h1>
-            <p class="text-xs text-slate-500 mt-1">
-                Evaluasi produktivitas teknisi berdasarkan jumlah order selesai, total pendapatan servis, dan rating kepuasan pelanggan.
+            <h1 class="text-2xl font-extrabold text-[#2B2D42] tracking-tight">Laporan Kinerja Teknisi</h1>
+            <p class="text-[13.5px] text-[#6E7385] mt-1">
+                Ringkasan performa teknisi berdasarkan pesanan selesai, pendapatan servis, dan rating pelanggan.
             </p>
         </div>
+
+        @if ($search !== '')
+            <a
+                href="{{ route('admin.laporan.index') }}"
+                class="ac-btn-secondary self-start sm:self-auto min-h-[38px] text-xs"
+            >
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+                </svg>
+                <span>Hapus Pencarian "{{ $search }}"</span>
+            </a>
+        @endif
     </div>
 
-    <!-- 4 KPI Cards -->
-    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-        <div class="bg-white rounded-2xl border border-[#E2E8F0] p-5 flex flex-col justify-between">
-            <div class="flex items-start justify-between">
-                <span class="text-xs font-semibold text-slate-500">Total Order Selesai</span>
-                <div class="w-8 h-8 rounded-lg bg-[#EBF4FF] text-[#0B63B8] flex items-center justify-center">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+    <!-- 4 Kartu Ringkasan -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
+        <!-- Total Pesanan Selesai -->
+        <div class="ac-card p-5 flex flex-col justify-between">
+            <div class="flex items-start justify-between gap-3">
+                <span class="text-[13px] font-semibold text-[#6E7385]">Total Pesanan Selesai</span>
+                <div class="w-10 h-10 rounded-xl bg-[#E0F2FE] text-[#0369A1] flex items-center justify-center shrink-0">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
                     </svg>
                 </div>
             </div>
-            <div class="my-2">
-                <span class="text-3xl font-black text-slate-900">{{ number_format($kpi['total_order_selesai']) }}</span>
-                <span class="text-sm font-bold text-slate-500 ml-1">Order</span>
+            <div class="my-3 flex items-baseline gap-1.5">
+                <span class="text-[28px] font-extrabold text-[#2B2D42] tabular-nums leading-none">
+                    {{ number_format($kpi['total_order_selesai']) }}
+                </span>
+                <span class="text-xs font-semibold text-[#6E7385]">pesanan</span>
             </div>
-            <div class="text-[11px] font-semibold text-emerald-600">
-                Diselesaikan oleh armada teknisi AcPair
-            </div>
+            <p class="text-xs font-medium text-[#6E7385]">
+                Diselesaikan seluruh teknisi AcPair
+            </p>
         </div>
 
-        <div class="bg-white rounded-2xl border border-[#E2E8F0] p-5 flex flex-col justify-between">
-            <div class="flex items-start justify-between">
-                <span class="text-xs font-semibold text-slate-500">Total Pendapatan Servis</span>
-                <div class="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8V7m0 1v8m0 0v1"/>
+        <!-- Total Pendapatan Servis -->
+        <div class="ac-card p-5 flex flex-col justify-between">
+            <div class="flex items-start justify-between gap-3">
+                <span class="text-[13px] font-semibold text-[#6E7385]">Pendapatan Servis</span>
+                <div class="w-10 h-10 rounded-xl bg-[#ECFDF5] text-[#059669] flex items-center justify-center shrink-0">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 18.75a60.07 60.07 0 0115.797 2.101c.727.198 1.453-.342 1.453-1.096V18.75M3.75 4.5v.75A.75.75 0 013 6h-.75m0 0v-.375c0-.621.504-1.125 1.125-1.125H20.25M2.25 6v9m18-10.5v.75c0 .414.336.75.75.75h.75m-1.5-1.5h.375c.621 0 1.125.504 1.125 1.125v9.75c0 .621-.504 1.125-1.125 1.125h-.375m1.5-1.5H21a.75.75 0 00-.75.75v.75m0 0H3.75m0 0h-.375a1.125 1.125 0 01-1.125-1.125V15m1.5 1.5v-.75A.75.75 0 003 15h-.75M15 10.5a3 3 0 11-6 0 3 3 0 016 0z"/>
                     </svg>
                 </div>
             </div>
-            <div class="my-2">
-                <span class="text-2xl font-black text-emerald-600">
+            <div class="my-3">
+                <span class="text-[24px] font-extrabold text-[#065F46] tabular-nums leading-none">
                     Rp {{ number_format($kpi['total_pendapatan'], 0, ',', '.') }}
                 </span>
             </div>
-            <div class="text-[11px] font-semibold text-slate-500">
-                Akumulasi nilai order berstatus selesai
-            </div>
+            <p class="text-xs font-medium text-[#6E7385]">
+                Akumulasi nilai pesanan yang selesai
+            </p>
         </div>
 
-        <div class="bg-white rounded-2xl border border-[#E2E8F0] p-5 flex flex-col justify-between">
-            <div class="flex items-start justify-between">
-                <span class="text-xs font-semibold text-slate-500">Rata-rata Rating Teknisi</span>
-                <div class="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
-                    ★
+        <!-- Rata-rata Rating -->
+        <div class="ac-card p-5 flex flex-col justify-between">
+            <div class="flex items-start justify-between gap-3">
+                <span class="text-[13px] font-semibold text-[#6E7385]">Rata-rata Rating</span>
+                <div class="w-10 h-10 rounded-xl bg-[#FBF3EE] text-[#B45309] flex items-center justify-center shrink-0">
+                    <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
+                        <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z"/>
+                    </svg>
                 </div>
             </div>
-            <div class="my-2">
-                <span class="text-3xl font-black text-slate-900">{{ number_format($kpi['avg_rating'], 2) }}</span>
-                <span class="text-xs font-bold text-slate-400">/ 5.0</span>
-            </div>
-            <div class="text-[11px] font-semibold text-slate-500">
-                Indeks kepuasan layanan pelanggan
-            </div>
-        </div>
-
-        <div class="bg-white rounded-2xl border border-[#E2E8F0] p-5 flex flex-col justify-between">
-            <div class="flex items-start justify-between">
-                <span class="text-xs font-semibold text-slate-500">Teknisi Berkinerja Terbaik</span>
-                <div class="w-8 h-8 rounded-lg bg-[#EBF4FF] text-[#0B63B8] flex items-center justify-center">
-                    🏆
-                </div>
-            </div>
-            <div class="my-2">
-                <span class="text-lg font-black text-[#0B63B8] truncate block">
-                    {{ $kpi['top_teknisi']->nama ?? '-' }}
+            <div class="my-3 flex items-baseline gap-1">
+                <span class="text-[28px] font-extrabold text-[#2B2D42] tabular-nums leading-none">
+                    {{ number_format($kpi['avg_rating'], 2) }}
                 </span>
+                <span class="text-xs font-semibold text-[#6E7385]">/ 5.0</span>
             </div>
-            <div class="text-[11px] font-semibold text-slate-500">
-                {{ $kpi['top_teknisi']->order_selesai ?? 0 }} order selesai • ★ {{ number_format((float) ($kpi['top_teknisi']->rating_rata ?? 0), 1) }}
-            </div>
+            <p class="text-xs font-medium text-[#6E7385]">
+                Kepuasan pelanggan secara keseluruhan
+            </p>
         </div>
+
+        <!-- Teknisi Berkinerja Terbaik -->
+        @if ($kpi['top_teknisi'])
+            <a
+                href="{{ route('admin.teknisi.show', $kpi['top_teknisi']->id) }}"
+                class="ac-card-interactive p-5 flex flex-col justify-between border-l-4 border-l-[#E6B89C]"
+            >
+                <div class="flex items-start justify-between gap-3">
+                    <span class="text-[13px] font-semibold text-[#6E7385]">Teknisi Terbaik</span>
+                    <div class="w-10 h-10 rounded-xl bg-[#FBF3EE] border border-[#E6B89C]/70 text-[#8A4A28] flex items-center justify-center shrink-0">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 18.75h-9m9 0a3 3 0 013 3h-15a3 3 0 013-3m9 0v-3.375c0-.621-.503-1.125-1.125-1.125h-.871M7.5 18.75v-3.375c0-.621.504-1.125 1.125-1.125h.872m5.007 0H9.497m5.007 0a7.454 7.454 0 01-.982-3.172M9.497 14.25a7.454 7.454 0 00.981-3.172M5.25 4.236c-.982.143-1.954.317-2.916.52A6.003 6.003 0 007.73 9.728M5.25 4.236V4.5c0 2.108.966 3.99 2.48 5.228M5.25 4.236V2.721C7.456 2.41 9.71 2.25 12 2.25c2.291 0 4.545.16 6.75.47v1.516M18.75 4.236c.982.143 1.954.317 2.916.52A6.003 6.003 0 0116.27 9.728M18.75 4.236V4.5c0 2.108-.966 3.99-2.48 5.228m0 0a6.023 6.023 0 01-2.54 1.172m0 0a6.023 6.023 0 01-2.54-1.172"/>
+                        </svg>
+                    </div>
+                </div>
+                <div class="my-3">
+                    <span class="text-lg font-extrabold text-[#2B2D42] truncate block">
+                        {{ $kpi['top_teknisi']->nama }}
+                    </span>
+                </div>
+                <p class="text-xs font-medium text-[#6E7385] tabular-nums">
+                    <span class="font-semibold text-[#8A4A28]">{{ $kpi['top_teknisi']->order_selesai }} selesai</span>
+                    &middot; Rating {{ number_format((float) $kpi['top_teknisi']->rating_rata, 1) }}
+                </p>
+            </a>
+        @else
+            <div class="ac-card p-5 flex flex-col justify-between">
+                <div class="flex items-start justify-between gap-3">
+                    <span class="text-[13px] font-semibold text-[#6E7385]">Teknisi Terbaik</span>
+                    <div class="w-10 h-10 rounded-xl bg-[#F2F0EB] text-[#6E7385] flex items-center justify-center shrink-0">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 18.75h-9m9 0a3 3 0 013 3h-15a3 3 0 013-3"/>
+                        </svg>
+                    </div>
+                </div>
+                <div class="my-3">
+                    <span class="text-lg font-bold text-[#6E7385]">Belum ada data</span>
+                </div>
+                <p class="text-xs text-[#6E7385]">Menunggu pesanan selesai</p>
+            </div>
+        @endif
     </div>
 
-    <!-- Laporan Kinerja Table -->
-    <div class="bg-white rounded-2xl border border-[#E2E8F0] overflow-hidden">
-        <div class="px-6 py-4 border-b border-[#E2E8F0] flex items-center justify-between">
+    <!-- Tabel Rekapitulasi Kinerja Teknisi -->
+    <section class="ac-card overflow-hidden">
+        <div class="px-5 sm:px-6 py-4 border-b border-[#EAE7E1] flex flex-wrap items-center justify-between gap-2">
             <div>
-                <h2 class="text-sm font-extrabold text-slate-900">Tabel Rekapitulasi Kinerja Teknisi</h2>
-                <p class="text-[11px] text-slate-500">Diurutkan berdasarkan jumlah penyelesaian pekerjaan tertinggi</p>
+                <h2 class="text-[15px] font-bold text-[#2B2D42]">Peringkat Kinerja Teknisi</h2>
+                <p class="text-xs text-[#6E7385] mt-0.5">Diurutkan dari jumlah pesanan selesai terbanyak</p>
             </div>
+            <span class="text-xs font-semibold text-[#6E7385] tabular-nums">
+                {{ $laporanTeknisi->count() }} teknisi
+            </span>
         </div>
 
-        <div class="overflow-x-auto">
-            <table class="w-full text-left border-collapse">
-                <thead>
-                    <tr class="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
-                        <th class="py-3.5 px-5">Peringkat & Teknisi</th>
-                        <th class="py-3.5 px-4">Domisili & Kompetensi</th>
-                        <th class="py-3.5 px-4">Status Verifikasi</th>
-                        <th class="py-3.5 px-4 text-center">Order Ditugaskan</th>
-                        <th class="py-3.5 px-4 text-center">Order Selesai</th>
-                        <th class="py-3.5 px-4 text-right">Total Pendapatan</th>
-                        <th class="py-3.5 px-4 text-center">Rating Rata-rata</th>
-                        <th class="py-3.5 px-5 text-right">Aksi</th>
-                    </tr>
-                </thead>
-                <tbody class="divide-y divide-slate-100 text-xs">
-                    @forelse ($laporanTeknisi as $idx => $t)
-                        <tr class="hover:bg-slate-50/80 transition">
-                            <td class="py-4 px-5">
-                                <div class="flex items-center gap-3">
-                                    <span class="w-7 h-7 rounded-lg {{ $idx === 0 ? 'bg-[#0B63B8] text-white' : 'bg-slate-100 text-slate-700' }} font-black text-xs flex items-center justify-center">
-                                        #{{ $idx + 1 }}
-                                    </span>
-                                    <div>
-                                        <div class="font-extrabold text-slate-900 text-[13px]">{{ $t->nama }}</div>
-                                        <div class="text-[11px] text-slate-400">ID: #TEK-{{ $t->id }} • {{ $t->no_telepon }}</div>
-                                    </div>
-                                </div>
-                            </td>
-                            <td class="py-4 px-4">
-                                <div class="font-bold text-slate-800">{{ $t->domisili_kota ?: 'Batam' }}</div>
-                                <div class="text-[11px] text-[#0B63B8] font-semibold">{{ $t->kompetensi ?: 'Servis & Cuci AC' }}</div>
-                            </td>
-                            <td class="py-4 px-4">
-                                @if ($t->status_verifikasi === 'disetujui')
-                                    <span class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold">
-                                        ✓ Disetujui
-                                    </span>
-                                @elseif ($t->status_verifikasi === 'ditolak')
-                                    <span class="px-2.5 py-1 rounded-full bg-red-50 text-red-700 border border-red-200 text-[11px] font-bold">
-                                        ✕ Ditolak
-                                    </span>
-                                @else
-                                    <span class="px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[11px] font-bold">
-                                        ⏳ Menunggu
-                                    </span>
-                                @endif
-                            </td>
-                            <td class="py-4 px-4 text-center font-bold text-slate-700">
-                                {{ $t->total_assigned }}
-                            </td>
-                            <td class="py-4 px-4 text-center">
-                                <span class="px-3 py-1 rounded-full bg-[#EBF4FF] text-[#0B63B8] font-extrabold">
-                                    {{ $t->order_selesai }} Selesai
-                                </span>
-                            </td>
-                            <td class="py-4 px-4 text-right font-black text-slate-900">
-                                Rp {{ number_format($t->total_pendapatan, 0, ',', '.') }}
-                            </td>
-                            <td class="py-4 px-4 text-center">
-                                <span class="inline-flex items-center gap-1 font-extrabold text-slate-900">
-                                    <span class="text-amber-500">★</span>
-                                    <span>{{ number_format((float) $t->rating_rata, 2) }}</span>
-                                    <span class="text-[11px] text-slate-400">({{ $t->jumlah_ulasan }})</span>
-                                </span>
-                            </td>
-                            <td class="py-4 px-5 text-right">
-                                <a
-                                    href="{{ route('admin.teknisi.show', $t->id) }}"
-                                    class="px-3 py-1.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 text-[11px] font-bold text-slate-700"
-                                >
-                                    Profil Teknisi
-                                </a>
-                            </td>
-                        </tr>
-                    @empty
+        @if ($laporanTeknisi->isNotEmpty())
+            <div class="overflow-x-auto">
+                <table class="ac-table">
+                    <thead>
                         <tr>
-                            <td colspan="8" class="py-10 text-center text-slate-400 text-xs">
-                                Belum ada data kinerja teknisi.
-                            </td>
+                            <th>Peringkat &amp; Teknisi</th>
+                            <th>Verifikasi</th>
+                            <th>Tingkat Penyelesaian</th>
+                            <th class="text-right">Pendapatan</th>
+                            <th>Rating</th>
+                            <th class="text-right">Aksi</th>
                         </tr>
-                    @endforelse
-                </tbody>
-            </table>
-        </div>
-    </div>
+                    </thead>
+                    <tbody>
+                        @foreach ($laporanTeknisi as $idx => $t)
+                            @php
+                                $rankClass = match ($idx) {
+                                    0 => 'bg-[#2B2D42] text-white',
+                                    1 => 'bg-[#E0F2FE] text-[#0369A1] border border-[#38BDF8]/40',
+                                    2 => 'bg-[#FBF3EE] text-[#8A4A28] border border-[#E6B89C]',
+                                    default => 'bg-[#F2F0EB] text-[#6E7385]',
+                                };
+
+                                $verifMeta = match ($t->status_verifikasi) {
+                                    'disetujui' => ['label' => 'Disetujui', 'tone' => 'success', 'sub' => 'Terverifikasi'],
+                                    'ditolak' => ['label' => 'Ditolak', 'tone' => 'danger', 'sub' => 'Tidak aktif'],
+                                    default => ['label' => 'Menunggu', 'tone' => 'sand', 'sub' => 'Perlu diperiksa'],
+                                };
+
+                                $ratePct = min(100, max(0, (float) $t->completion_rate));
+                            @endphp
+                            <tr>
+                                <!-- Peringkat & Profil Teknisi -->
+                                <td>
+                                    <div class="flex items-center gap-3.5">
+                                        <span class="w-8 h-8 rounded-xl font-extrabold text-xs tabular-nums flex items-center justify-center shrink-0 {{ $rankClass }}">
+                                            #{{ $idx + 1 }}
+                                        </span>
+                                        <div class="min-w-0">
+                                            <a
+                                                href="{{ route('admin.teknisi.show', $t->id) }}"
+                                                class="font-bold text-[#2B2D42] text-[13.5px] hover:text-[#0369A1] block truncate max-w-[220px]"
+                                            >
+                                                {{ $t->nama }}
+                                            </a>
+                                            <div class="text-xs text-[#6E7385] truncate max-w-[250px]">
+                                                {{ $t->domisili_kota ?: 'Batam' }} &middot; {{ $t->kompetensi ?: 'Servis & Cuci AC' }}
+                                            </div>
+                                            <div class="text-[11px] text-[#6E7385]/85 font-mono-data mt-0.5">
+                                                #TEK-{{ $t->id }} &middot; {{ $t->no_telepon }}
+                                            </div>
+                                        </div>
+                                    </div>
+                                </td>
+
+                                <!-- Status Verifikasi (Gaya Teks Aesthetic) -->
+                                <td class="whitespace-nowrap">
+                                    <x-admin.status-badge :tone="$verifMeta['tone']" :sub="$verifMeta['sub']">
+                                        {{ $verifMeta['label'] }}
+                                    </x-admin.status-badge>
+                                </td>
+
+                                <!-- Penyelesaian + Progress Bar ($t->completion_rate) -->
+                                <td class="min-w-[190px]">
+                                    <div class="flex items-center justify-between gap-2 text-xs mb-1.5 tabular-nums">
+                                        <span class="font-bold text-[#2B2D42]">
+                                            {{ $t->order_selesai }}
+                                            <span class="font-medium text-[#6E7385]">/ {{ $t->total_assigned }} pesanan</span>
+                                        </span>
+                                        <span class="font-bold text-[#0369A1]">{{ number_format($ratePct, 0) }}%</span>
+                                    </div>
+                                    <div class="ac-progress-track" aria-hidden="true">
+                                        <div class="ac-progress-fill" style="width: {{ $ratePct }}%"></div>
+                                    </div>
+                                </td>
+
+                                <!-- Total Pendapatan -->
+                                <td class="text-right whitespace-nowrap">
+                                    <span class="font-extrabold text-[#2B2D42] text-[14px] tabular-nums">
+                                        Rp {{ number_format($t->total_pendapatan, 0, ',', '.') }}
+                                    </span>
+                                </td>
+
+                                <!-- Rating Rata-rata -->
+                                <td class="whitespace-nowrap">
+                                    @if ((float) $t->rating_rata > 0)
+                                        <div class="inline-flex items-center gap-1 text-[13px] font-bold text-[#2B2D42] tabular-nums">
+                                            <svg class="w-4 h-4 text-[#D98E62] shrink-0" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
+                                                <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z"/>
+                                            </svg>
+                                            <span>{{ number_format((float) $t->rating_rata, 2) }}</span>
+                                        </div>
+                                        <div class="text-[11px] text-[#6E7385] tabular-nums">
+                                            {{ $t->jumlah_ulasan }} ulasan
+                                        </div>
+                                    @else
+                                        <span class="text-xs text-[#6E7385]">Belum ada rating</span>
+                                    @endif
+                                </td>
+
+                                <!-- Aksi -->
+                                <td class="text-right whitespace-nowrap">
+                                    <a
+                                        href="{{ route('admin.teknisi.show', $t->id) }}"
+                                        class="ac-btn-secondary min-h-[36px] px-3.5 text-xs"
+                                    >
+                                        Lihat Profil
+                                    </a>
+                                </td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="px-5 sm:px-6 py-3.5 border-t border-[#EAE7E1] bg-[#F8F7F4] flex flex-wrap items-center justify-between gap-2 text-xs text-[#6E7385]">
+                <span class="tabular-nums">
+                    Menampilkan <strong class="text-[#2B2D42]">{{ $laporanTeknisi->count() }}</strong> teknisi terdaftar
+                </span>
+                @if ($search !== '')
+                    <span>Kata kunci: <strong class="text-[#2B2D42]">"{{ $search }}"</strong></span>
+                @endif
+            </div>
+        @else
+            <x-admin.empty-state
+                title="Data kinerja tidak ditemukan"
+                :description="$search !== '' ? 'Tidak ada teknisi yang sesuai dengan kata kunci pencarian Anda.' : 'Belum ada data kinerja teknisi yang tercatat.'"
+                :reset-url="$search !== '' ? route('admin.laporan.index') : null"
+                reset-label="Tampilkan Semua Teknisi"
+            />
+        @endif
+    </section>
 @endsection

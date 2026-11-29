@@ -1,104 +1,141 @@
 @extends('admin.layouts.app')
 
-@section('title', 'Manajemen Pesanan')
+@section('title', 'Daftar Pesanan')
 @section('header_title', 'Pesanan')
 @section('search_action', route('admin.pesanan.index'))
-@section('search_placeholder', 'Cari nomor ID pesanan, nama pelanggan, atau teknisi...')
+@section('search_placeholder', 'Cari ID pesanan, pelanggan, atau teknisi...')
 
 @section('content')
-    <!-- Page Heading (Matches Reference Image 4) -->
-    <div class="flex flex-wrap items-center justify-between gap-4 mb-6">
+    @php
+        $hasActiveFilters = ($statusFilter !== 'semua') || ($search !== '');
+        $penyelesaianPct = min(100, max(0, (float) $kpi['tingkat_penyelesaian']));
+    @endphp
+
+    <!-- Judul Halaman -->
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
         <div>
-            <div class="flex items-center gap-2.5">
-                <h1 class="text-2xl font-extrabold text-slate-900 tracking-tight">Manajemen Pesanan</h1>
-                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#EBF4FF] text-[#0B63B8]">
-                    Live Dispatch Mode
-                </span>
-            </div>
-            <p class="text-xs text-slate-500 mt-1">
-                Monitoring real-time tiket order penugasan servis AC dan status dispatch lapangan.
+            <h1 class="text-2xl font-extrabold text-[#2B2D42] tracking-tight">Daftar Pesanan</h1>
+            <p class="text-[13.5px] text-[#6E7385] mt-1">
+                Pantau semua permintaan servis AC pelanggan, jadwal kunjungan, dan perkembangan pengerjaan.
             </p>
         </div>
+
+        @if (($statusCounts['menunggu_teknisi'] ?? 0) > 0 && $statusFilter !== 'menunggu_teknisi')
+            <a
+                href="{{ route('admin.pesanan.index', ['status' => 'menunggu_teknisi']) }}"
+                class="ac-btn-sand self-start sm:self-auto"
+            >
+                <span>Menunggu Teknisi</span>
+                <span class="px-2 py-0.5 rounded-full text-xs font-bold bg-white text-[#8A4A28] tabular-nums">
+                    {{ $statusCounts['menunggu_teknisi'] }}
+                </span>
+            </a>
+        @endif
     </div>
 
-    <!-- 4 KPI Cards (Matches Reference Image 4) -->
-    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-        <!-- KPI 1 -->
-        <div class="bg-white rounded-2xl border border-[#E2E8F0] p-5 flex flex-col justify-between">
-            <div class="flex items-start justify-between">
-                <span class="text-xs font-semibold text-slate-500">Total Pesanan</span>
-                <div class="w-8 h-8 rounded-lg bg-[#EBF4FF] text-[#0B63B8] flex items-center justify-center">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+    <!-- 4 Kartu Ringkasan -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
+        <!-- Total Pesanan -->
+        <a
+            href="{{ route('admin.pesanan.index') }}"
+            class="ac-card-interactive p-5 flex flex-col justify-between {{ $statusFilter === 'semua' && $search === '' ? 'ring-2 ring-[#38BDF8]/40 border-[#38BDF8]/60' : '' }}"
+        >
+            <div class="flex items-start justify-between gap-3">
+                <span class="text-[13px] font-semibold text-[#6E7385]">Total Pesanan</span>
+                <div class="w-10 h-10 rounded-xl bg-[#E0F2FE] text-[#0369A1] flex items-center justify-center shrink-0">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 002.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 00-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75 2.25 2.25 0 00-.1-.664m-5.8 0A2.251 2.251 0 0113.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25z"/>
                     </svg>
                 </div>
             </div>
-            <div class="my-2">
-                <span class="text-3xl font-black text-slate-900">{{ number_format($kpi['total_tiket']) }} Tiket</span>
+            <div class="my-3 flex items-baseline gap-1.5">
+                <span class="text-[28px] font-extrabold text-[#2B2D42] tabular-nums leading-none">
+                    {{ number_format($kpi['total_tiket']) }}
+                </span>
+                <span class="text-xs font-semibold text-[#6E7385]">pesanan</span>
             </div>
-            <div class="text-[11px] font-semibold text-emerald-600">
-                ↗ Terintegrasi langsung dengan aplikasi pelanggan
+            <p class="text-xs font-medium text-[#6E7385]">
+                Seluruh pesanan masuk dari pelanggan
+            </p>
+        </a>
+
+        <!-- Sedang Dikerjakan -->
+        <a
+            href="{{ route('admin.pesanan.index', ['status' => 'dikerjakan']) }}"
+            class="ac-card-interactive p-5 flex flex-col justify-between {{ $statusFilter === 'dikerjakan' ? 'ring-2 ring-[#38BDF8]/40 border-[#38BDF8]/60' : '' }}"
+        >
+            <div class="flex items-start justify-between gap-3">
+                <span class="text-[13px] font-semibold text-[#6E7385]">Sedang Berjalan</span>
+                <div class="w-10 h-10 rounded-xl bg-[#E0F2FE] text-[#0369A1] flex items-center justify-center shrink-0">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M11.42 15.17L17.25 21A2.652 2.652 0 0021 17.25l-5.877-5.877M11.42 15.17l2.496-3.03c.317-.384.74-.626 1.208-.766M11.42 15.17l-4.655 5.653a2.548 2.548 0 11-3.586-3.586l6.837-5.63"/>
+                    </svg>
+                </div>
             </div>
+            <div class="my-3 flex items-baseline gap-1.5">
+                <span class="text-[28px] font-extrabold text-[#0369A1] tabular-nums leading-none">
+                    {{ number_format($kpi['sedang_dikerjakan']) }}
+                </span>
+                <span class="text-xs font-semibold text-[#6E7385]">pesanan</span>
+            </div>
+            <p class="text-xs font-medium text-[#6E7385]">
+                Diterima, dalam perjalanan, atau dikerjakan
+            </p>
+        </a>
+
+        <!-- Biaya Tambahan Menunggu Persetujuan -->
+        <div class="ac-card p-5 flex flex-col justify-between {{ $kpi['temuan_menunggu'] > 0 ? 'border-l-4 border-l-[#E6B89C]' : '' }}">
+            <div class="flex items-start justify-between gap-3">
+                <span class="text-[13px] font-semibold text-[#6E7385]">Biaya Tambahan</span>
+                <div class="w-10 h-10 rounded-xl bg-[#FBF3EE] border border-[#E6B89C]/70 text-[#8A4A28] flex items-center justify-center shrink-0">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z"/>
+                    </svg>
+                </div>
+            </div>
+            <div class="my-3 flex items-baseline gap-1.5">
+                <span class="text-[28px] font-extrabold {{ $kpi['temuan_menunggu'] > 0 ? 'text-[#8A4A28]' : 'text-[#2B2D42]' }} tabular-nums leading-none">
+                    {{ number_format($kpi['temuan_menunggu']) }}
+                </span>
+                <span class="text-xs font-semibold text-[#6E7385]">temuan</span>
+            </div>
+            <p class="text-xs font-medium {{ $kpi['temuan_menunggu'] > 0 ? 'text-[#8A4A28]' : 'text-[#6E7385]' }}">
+                {{ $kpi['temuan_menunggu'] > 0 ? 'Menunggu persetujuan pelanggan' : 'Tidak ada temuan tertunda' }}
+            </p>
         </div>
 
-        <!-- KPI 2 -->
-        <div class="bg-white rounded-2xl border border-[#E2E8F0] p-5 flex flex-col justify-between">
-            <div class="flex items-start justify-between">
-                <span class="text-xs font-semibold text-slate-500">Sedang Dikerjakan</span>
-                <div class="w-8 h-8 rounded-lg bg-[#EBF4FF] text-[#0B63B8] flex items-center justify-center">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0"/>
+        <!-- Tingkat Penyelesaian -->
+        <a
+            href="{{ route('admin.pesanan.index', ['status' => 'selesai']) }}"
+            class="ac-card-interactive p-5 flex flex-col justify-between {{ $statusFilter === 'selesai' ? 'ring-2 ring-[#38BDF8]/40 border-[#38BDF8]/60' : '' }}"
+        >
+            <div class="flex items-start justify-between gap-3">
+                <span class="text-[13px] font-semibold text-[#6E7385]">Tingkat Selesai</span>
+                <div class="w-10 h-10 rounded-xl bg-[#ECFDF5] text-[#059669] flex items-center justify-center shrink-0">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
                     </svg>
                 </div>
             </div>
-            <div class="my-2">
-                <span class="text-3xl font-black text-[#0B63B8]">{{ number_format($kpi['sedang_dikerjakan']) }} Unit</span>
+            <div class="my-3">
+                <span class="text-[28px] font-extrabold text-[#065F46] tabular-nums leading-none">
+                    {{ number_format($kpi['tingkat_penyelesaian'], 1) }}%
+                </span>
             </div>
-            <div class="text-[11px] font-semibold text-slate-500">
-                Teknisi on-site aktif menangani pesanan
-            </div>
-        </div>
-
-        <!-- KPI 3 -->
-        <div class="bg-white rounded-2xl border border-[#E2E8F0] p-5 flex flex-col justify-between">
-            <div class="flex items-start justify-between">
-                <span class="text-xs font-semibold text-slate-500">Menunggu Persetujuan</span>
-                <div class="w-8 h-8 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
-                    </svg>
+            <div>
+                <div class="ac-progress-track mb-2" aria-hidden="true">
+                    <div class="ac-progress-fill" style="width: {{ $penyelesaianPct }}%"></div>
                 </div>
+                <p class="text-xs font-medium text-[#6E7385] tabular-nums">
+                    {{ $statusCounts['selesai'] ?? 0 }} pesanan berhasil diselesaikan
+                </p>
             </div>
-            <div class="my-2">
-                <span class="text-3xl font-black text-amber-700">{{ number_format($kpi['temuan_menunggu']) }} Temuan</span>
-            </div>
-            <div class="text-[11px] font-semibold text-amber-700">
-                Perlu konfirmasi biaya tambahan pelanggan
-            </div>
-        </div>
-
-        <!-- KPI 4 -->
-        <div class="bg-white rounded-2xl border border-[#E2E8F0] p-5 flex flex-col justify-between">
-            <div class="flex items-start justify-between">
-                <span class="text-xs font-semibold text-slate-500">Tingkat Penyelesaian</span>
-                <div class="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
-                    </svg>
-                </div>
-            </div>
-            <div class="my-2">
-                <span class="text-3xl font-black text-emerald-600">{{ number_format($kpi['tingkat_penyelesaian'], 1) }}%</span>
-            </div>
-            <div class="text-[11px] font-semibold text-slate-500">
-                Target SLA harian 95%
-            </div>
-        </div>
+        </a>
     </div>
 
-    <!-- Status Filter Pills Bar -->
-    <div class="bg-white rounded-2xl border border-[#E2E8F0] p-4 mb-5">
-        <div class="flex flex-wrap items-center gap-2">
+    <!-- Bar Filter Status Pesanan -->
+    <div class="ac-card p-3.5 sm:p-4 mb-5 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-1.5 bg-[#F8F7F4] p-1 rounded-xl border border-[#EAE7E1]">
             @php
                 $tabs = [
                     'semua' => 'Semua',
@@ -114,168 +151,188 @@
             @foreach ($tabs as $key => $label)
                 @php
                     $isActive = $statusFilter === $key;
+                    $cnt = $statusCounts[$key] ?? 0;
                 @endphp
                 <a
                     href="{{ route('admin.pesanan.index', array_filter(['status' => $key, 'q' => $search])) }}"
-                    class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition inline-flex items-center gap-1.5 {{ $isActive ? 'bg-[#0B63B8] text-white shadow-2xs' : 'bg-[#F8FAFC] text-slate-600 hover:bg-slate-100 border border-[#E2E8F0]' }}"
+                    class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition {{ $isActive ? 'bg-white text-[#2B2D42] shadow-sm border border-[#EAE7E1]' : 'text-[#6E7385] hover:text-[#2B2D42]' }}"
                 >
                     <span>{{ $label }}</span>
-                    <span class="px-1.5 py-0.5 rounded-full text-[10.5px] font-extrabold {{ $isActive ? 'bg-white/20 text-white' : 'bg-slate-200/70 text-slate-700' }}">
-                        {{ $statusCounts[$key] ?? 0 }}
+                    <span class="px-1.5 py-0.5 rounded-full text-[11px] font-bold tabular-nums {{ $key === 'menunggu_teknisi' && $cnt > 0 ? 'bg-[#FBF3EE] text-[#8A4A28]' : ($isActive ? 'bg-[#E0F2FE] text-[#0369A1]' : 'bg-[#EAE7E1]/70 text-[#6E7385]') }}">
+                        {{ $cnt }}
                     </span>
                 </a>
             @endforeach
         </div>
+
+        @if ($hasActiveFilters)
+            <a
+                href="{{ route('admin.pesanan.index') }}"
+                class="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-semibold text-[#6E7385] hover:text-[#2B2D42] hover:bg-[#F8F7F4] border border-transparent hover:border-[#EAE7E1] transition"
+            >
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+                </svg>
+                <span>Reset Filter</span>
+            </a>
+        @endif
     </div>
 
-    <!-- Orders Table (Matches Reference Image 4) -->
-    <div class="bg-white rounded-2xl border border-[#E2E8F0] overflow-hidden">
-        <div class="overflow-x-auto">
-            <table class="w-full text-left border-collapse">
-                <thead>
-                    <tr class="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
-                        <th class="py-3.5 px-5">ID Pesanan</th>
-                        <th class="py-3.5 px-4">Pelanggan</th>
-                        <th class="py-3.5 px-4">Teknisi Bertugas</th>
-                        <th class="py-3.5 px-4">Jenis Layanan & Unit AC</th>
-                        <th class="py-3.5 px-4">Lokasi Pelanggan</th>
-                        <th class="py-3.5 px-4">Jadwal Kedatangan</th>
-                        <th class="py-3.5 px-4">Total Biaya</th>
-                        <th class="py-3.5 px-4">Status Pekerjaan</th>
-                        <th class="py-3.5 px-5 text-right">Aksi</th>
-                    </tr>
-                </thead>
-                <tbody class="divide-y divide-slate-100 text-xs">
-                    @forelse ($orders as $order)
-                        @php
-                            $statusPill = match ($order->status) {
-                                'menunggu_teknisi' => ['label' => '⏳ Menunggu Teknisi', 'class' => 'bg-amber-50 text-amber-700 border-amber-200'],
-                                'diterima' => ['label' => '✓ Diterima', 'class' => 'bg-indigo-50 text-indigo-700 border-indigo-200'],
-                                'menuju_lokasi' => ['label' => '↗ Menuju Lokasi', 'class' => 'bg-sky-50 text-sky-700 border-sky-200'],
-                                'dikerjakan' => ['label' => '• Sedang Dikerjakan', 'class' => 'bg-[#EBF4FF] text-[#0B63B8] border-blue-200'],
-                                'selesai' => ['label' => '✓ Selesai', 'class' => 'bg-emerald-50 text-emerald-700 border-emerald-200'],
-                                'dibatalkan' => ['label' => '✕ Dibatalkan', 'class' => 'bg-red-50 text-red-700 border-red-200'],
-                                default => ['label' => $order->status, 'class' => 'bg-slate-100 text-slate-700 border-slate-200'],
-                            };
-                        @endphp
-                        <tr class="hover:bg-slate-50/80 transition">
-                            <!-- ID Pesanan -->
-                            <td class="py-4 px-5">
-                                <a href="{{ route('admin.pesanan.show', $order->id) }}" class="font-extrabold text-[#0B63B8] text-[13px] hover:underline block">
-                                    #ORD-{{ $order->id }}
-                                </a>
-                                @if ($order->temuan_menunggu > 0)
-                                    <span class="text-[10px] font-bold text-amber-600">Extra Part Needed</span>
-                                @elseif ($order->status === 'selesai')
-                                    <span class="text-[10px] font-bold text-emerald-600">Verified Closed</span>
-                                @else
-                                    <span class="text-[10px] text-slate-400">Regular Service</span>
-                                @endif
-                            </td>
-
-                            <!-- Pelanggan -->
-                            <td class="py-4 px-4">
-                                <div class="font-bold text-slate-900">{{ $order->nama_pelanggan }}</div>
-                                <div class="text-[11px] text-slate-500">{{ $order->no_telepon_pelanggan }}</div>
-                            </td>
-
-                            <!-- Teknisi Bertugas -->
-                            <td class="py-4 px-4">
-                                @if ($order->nama_teknisi)
-                                    <div class="flex items-center gap-2.5">
-                                        <div class="w-8 h-8 rounded-full bg-[#EBF4FF] text-[#0B63B8] font-extrabold text-[11px] flex items-center justify-center shrink-0">
-                                            {{ strtoupper(substr($order->nama_teknisi, 0, 2)) }}
-                                        </div>
-                                        <div>
-                                            <div class="font-bold text-slate-900">{{ $order->nama_teknisi }}</div>
-                                            <div class="text-[10.5px] text-slate-400">Teknisi #TEK-{{ $order->teknisi_id }}</div>
-                                        </div>
-                                    </div>
-                                @else
-                                    <div class="flex items-center gap-2 text-slate-400">
-                                        <span class="w-7 h-7 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-xs">+</span>
-                                        <div>
-                                            <div class="font-semibold text-slate-500">Belum Ditugaskan</div>
-                                            <div class="text-[10px] text-[#0B63B8] font-bold">Auto Dispatch</div>
-                                        </div>
-                                    </div>
-                                @endif
-                            </td>
-
-                            <!-- Jenis Layanan & Unit AC -->
-                            <td class="py-4 px-4 max-w-[200px]">
-                                <div class="font-extrabold text-slate-900">{{ $order->nama_layanan }}</div>
-                                <div class="text-[11px] text-slate-500">
-                                    @if ($order->jenis_ac || $order->merek)
-                                        {{ $order->jenis_ac ?? 'AC' }} ({{ $order->merek ?? '-' }} {{ $order->kapasitas_pk ?? '' }})
-                                    @else
-                                        1 Unit AC Standar
-                                    @endif
-                                </div>
-                            </td>
-
-                            <!-- Lokasi Pelanggan -->
-                            <td class="py-4 px-4 max-w-[220px]">
-                                <div class="flex items-start gap-1.5">
-                                    <svg class="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                                        <path stroke-linecap="round" stroke-linejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/>
-                                    </svg>
-                                    <span class="text-slate-700 font-medium line-clamp-2">{{ $order->alamat_detail ?: '-' }}</span>
-                                </div>
-                            </td>
-
-                            <!-- Jadwal Kedatangan -->
-                            <td class="py-4 px-4">
-                                <div class="font-extrabold text-slate-900">{{ $order->jadwal }}</div>
-                                <div class="text-[10.5px] text-slate-400">WIB</div>
-                            </td>
-
-                            <!-- Total Biaya -->
-                            <td class="py-4 px-4">
-                                <div class="font-extrabold text-slate-900">
-                                    Rp {{ number_format($order->total_tagihan, 0, ',', '.') }}
-                                </div>
-                                @if ($order->payment_status === 'settlement')
-                                    <div class="text-[10.5px] font-bold text-emerald-600">
-                                        Lunas ({{ strtoupper((string) ($order->payment_metode ?? 'QRIS')) }})
-                                    </div>
-                                @else
-                                    <div class="text-[10.5px] text-slate-400">
-                                        {{ strtoupper((string) ($order->metode_pembayaran ?? 'QRIS')) }}
-                                    </div>
-                                @endif
-                            </td>
-
-                            <!-- Status Pekerjaan -->
-                            <td class="py-4 px-4">
-                                <span class="inline-flex items-center px-3 py-1 rounded-full text-[11px] font-bold border {{ $statusPill['class'] }}">
-                                    {{ $statusPill['label'] }}
-                                </span>
-                            </td>
-
-                            <!-- Aksi -->
-                            <td class="py-4 px-5 text-right">
-                                <a
-                                    href="{{ route('admin.pesanan.show', $order->id) }}"
-                                    class="inline-block px-3.5 py-1.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-slate-50 text-[11px] font-extrabold text-slate-800 shadow-2xs transition"
-                                >
-                                    Buka Detail
-                                </a>
-                            </td>
-                        </tr>
-                    @empty
+    <!-- Tabel Pesanan (7 Kolom Lega & Mudah Dipindai) -->
+    <section class="ac-card overflow-hidden">
+        @if ($orders->isNotEmpty())
+            <div class="overflow-x-auto">
+                <table class="ac-table">
+                    <thead>
                         <tr>
-                            <td colspan="9" class="py-10 text-center text-slate-400 text-xs">
-                                Tidak ada tiket pesanan yang cocok dengan filter.
-                            </td>
+                            <th>Pesanan &amp; Pelanggan</th>
+                            <th>Layanan &amp; Unit AC</th>
+                            <th>Teknisi</th>
+                            <th>Jadwal &amp; Lokasi</th>
+                            <th class="text-right">Total Biaya</th>
+                            <th>Status</th>
+                            <th class="text-right">Aksi</th>
                         </tr>
-                    @endforelse
-                </tbody>
-            </table>
-        </div>
+                    </thead>
+                    <tbody>
+                        @foreach ($orders as $order)
+                            @php
+                                $statusMeta = match ($order->status) {
+                                    'menunggu_teknisi' => ['label' => 'Menunggu Teknisi', 'tone' => 'sand', 'sub' => 'Belum diambil'],
+                                    'diterima' => ['label' => 'Diterima', 'tone' => 'mist', 'sub' => 'Siap berangkat'],
+                                    'menuju_lokasi' => ['label' => 'Menuju Lokasi', 'tone' => 'mist', 'sub' => 'Dalam perjalanan'],
+                                    'dikerjakan' => ['label' => 'Dikerjakan', 'tone' => 'mist', 'sub' => 'Sedang diservis'],
+                                    'selesai' => ['label' => 'Selesai', 'tone' => 'success', 'sub' => 'Pekerjaan selesai'],
+                                    'dibatalkan' => ['label' => 'Dibatalkan', 'tone' => 'danger', 'sub' => 'Pesanan batal'],
+                                    default => ['label' => ucwords(str_replace('_', ' ', (string) $order->status)), 'tone' => 'neutral', 'sub' => null],
+                                };
 
-        <div class="px-6 py-3.5 border-t border-[#E2E8F0] bg-[#F8FAFC] flex items-center justify-between text-xs text-slate-500">
-            <span>Menampilkan <strong class="text-slate-800">{{ $orders->count() }}</strong> dari <strong class="text-slate-800">{{ $kpi['total_tiket'] }}</strong> total pesanan</span>
-        </div>
-    </div>
+                                $tekInit = $order->nama_teknisi
+                                    ? (collect(explode(' ', trim($order->nama_teknisi)))->filter()->take(2)->map(fn ($w) => strtoupper(substr($w, 0, 1)))->implode('') ?: 'TK')
+                                    : null;
+                            @endphp
+                            <tr class="{{ $order->temuan_menunggu > 0 ? 'bg-[#FBF3EE]/40' : '' }}">
+                                <!-- Pesanan & Pelanggan -->
+                                <td>
+                                    <div class="flex items-center gap-2">
+                                        <a href="{{ route('admin.pesanan.show', $order->id) }}" class="font-mono-data text-xs font-semibold text-[#0369A1] hover:underline">
+                                            #ORD-{{ $order->id }}
+                                        </a>
+                                        @if ($order->temuan_menunggu > 0)
+                                            <span class="text-[11px] font-bold text-[#8A4A28]">
+                                                &middot; Ada biaya tambahan
+                                            </span>
+                                        @endif
+                                    </div>
+                                    <div class="font-bold text-[#2B2D42] text-[13.5px] mt-0.5">
+                                        {{ $order->nama_pelanggan }}
+                                    </div>
+                                    <div class="text-xs text-[#6E7385] tabular-nums">
+                                        {{ $order->no_telepon_pelanggan }}
+                                    </div>
+                                </td>
+
+                                <!-- Layanan & Unit AC -->
+                                <td class="max-w-[220px]">
+                                    <div class="font-semibold text-[#2B2D42] text-[13.5px]">
+                                        {{ $order->nama_layanan }}
+                                    </div>
+                                    <div class="text-xs text-[#6E7385] mt-0.5 truncate">
+                                        @if ($order->jenis_ac || $order->merek)
+                                            {{ $order->jenis_ac ?? 'AC' }} &middot; {{ $order->merek ?? '-' }} {{ $order->kapasitas_pk ?? '' }}
+                                        @else
+                                            1 Unit AC Standar
+                                        @endif
+                                    </div>
+                                </td>
+
+                                <!-- Teknisi -->
+                                <td class="whitespace-nowrap">
+                                    @if ($order->nama_teknisi)
+                                        <div class="flex items-center gap-2.5">
+                                            <div class="w-8 h-8 rounded-full bg-[#E0F2FE] border border-[#38BDF8]/40 text-[#0369A1] font-bold text-[11px] flex items-center justify-center shrink-0">
+                                                {{ $tekInit }}
+                                            </div>
+                                            <div>
+                                                <a href="{{ route('admin.teknisi.show', $order->teknisi_id) }}" class="font-semibold text-[#2B2D42] hover:text-[#0369A1] text-[13px] block">
+                                                    {{ $order->nama_teknisi }}
+                                                </a>
+                                                <span class="text-[11px] text-[#6E7385] font-mono-data">#TEK-{{ $order->teknisi_id }}</span>
+                                            </div>
+                                        </div>
+                                    @else
+                                        <div class="text-xs font-semibold text-[#8A4A28]">Belum ditugaskan</div>
+                                        <div class="text-[11px] text-[#6E7385]">Menunggu teknisi</div>
+                                    @endif
+                                </td>
+
+                                <!-- Jadwal & Lokasi -->
+                                <td class="max-w-[230px]">
+                                    <div class="text-[13px] font-semibold text-[#2B2D42] tabular-nums whitespace-nowrap">
+                                        {{ $order->jadwal }} <span class="text-[11px] font-medium text-[#6E7385]">WIB</span>
+                                    </div>
+                                    <div class="text-xs text-[#6E7385] mt-0.5 truncate" title="{{ $order->alamat_detail ?: '-' }}">
+                                        {{ $order->alamat_detail ?: 'Alamat belum diisi' }}
+                                    </div>
+                                </td>
+
+                                <!-- Total Biaya & Status Bayar -->
+                                <td class="text-right whitespace-nowrap">
+                                    <div class="font-bold text-[#2B2D42] tabular-nums">
+                                        Rp {{ number_format($order->total_tagihan, 0, ',', '.') }}
+                                    </div>
+                                    @if ($order->payment_status === 'settlement')
+                                        <div class="text-[11.5px] font-semibold text-[#065F46] mt-0.5">
+                                            Lunas &middot; {{ strtoupper((string) ($order->payment_metode ?? 'QRIS')) }}
+                                        </div>
+                                    @else
+                                        <div class="text-[11.5px] text-[#6E7385] mt-0.5">
+                                            Belum lunas &middot; {{ strtoupper((string) ($order->metode_pembayaran ?? 'QRIS')) }}
+                                        </div>
+                                    @endif
+                                </td>
+
+                                <!-- Status Pekerjaan (Gaya Teks Aesthetic) -->
+                                <td class="whitespace-nowrap">
+                                    <x-admin.status-badge
+                                        variant="text"
+                                        :tone="$statusMeta['tone']"
+                                        :sub="$statusMeta['sub']"
+                                    >
+                                        {{ $statusMeta['label'] }}
+                                    </x-admin.status-badge>
+                                </td>
+
+                                <!-- Aksi -->
+                                <td class="text-right whitespace-nowrap">
+                                    <a
+                                        href="{{ route('admin.pesanan.show', $order->id) }}"
+                                        class="ac-btn-secondary min-h-[36px] px-3.5 text-xs"
+                                    >
+                                        Lihat Detail
+                                    </a>
+                                </td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="px-5 sm:px-6 py-3.5 border-t border-[#EAE7E1] bg-[#F8F7F4] flex flex-wrap items-center justify-between gap-2 text-xs text-[#6E7385]">
+                <span class="tabular-nums">
+                    Menampilkan <strong class="text-[#2B2D42]">{{ $orders->count() }}</strong> dari <strong class="text-[#2B2D42]">{{ $kpi['total_tiket'] }}</strong> pesanan
+                </span>
+                @if ($search !== '')
+                    <span>Kata kunci: <strong class="text-[#2B2D42]">"{{ $search }}"</strong></span>
+                @endif
+            </div>
+        @else
+            <x-admin.empty-state
+                title="Pesanan tidak ditemukan"
+                :description="$hasActiveFilters ? 'Tidak ada pesanan yang sesuai dengan status atau pencarian yang dipilih.' : 'Belum ada pesanan servis AC dari pelanggan.'"
+                :reset-url="$hasActiveFilters ? route('admin.pesanan.index') : null"
+                reset-label="Tampilkan Semua Pesanan"
+            />
+        @endif
+    </section>
 @endsection

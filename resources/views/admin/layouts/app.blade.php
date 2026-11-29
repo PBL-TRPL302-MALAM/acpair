@@ -3,22 +3,18 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>@yield('title', 'AcPair Admin') — Portal Manajemen Servis AC</title>
+    <title>@yield('title', 'Dashboard') — AcPair Admin</title>
     <link rel="icon" type="image/png" sizes="32x32" href="{{ asset('logo_acpair.png') }}?v={{ @filemtime(public_path('logo_acpair.png')) ?: time() }}">
     <link rel="shortcut icon" type="image/png" href="{{ asset('logo_acpair.png') }}?v={{ @filemtime(public_path('logo_acpair.png')) ?: time() }}">
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-    <style>
-        body {
-            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-            background-color: #F8FAFC;
-            color: #0F172A;
-        }
-    </style>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ asset('css/acpair-admin.css') }}?v={{ @filemtime(public_path('css/acpair-admin.css')) ?: time() }}">
 </head>
-<body class="bg-[#F8FAFC] text-slate-900 antialiased min-h-screen flex">
+<body class="bg-[#F8F7F4] text-[#2B2D42] antialiased min-h-screen">
+    <a href="#main-content" class="ac-skip-link">Lewati ke konten utama</a>
+
     @php
         $adminNama = session('admin_nama', 'Administrator');
         $adminUsername = session('admin_username', 'admin');
@@ -29,197 +25,315 @@
             ->implode('') ?: 'AD';
         $sidebarTeknisiCount = \Illuminate\Support\Facades\DB::table('teknisi')->count();
         $sidebarPendingTeknisi = \Illuminate\Support\Facades\DB::table('teknisi')->where('status_verifikasi', 'menunggu')->count();
+
+        $navGroups = [
+            [
+                'heading' => 'Menu Utama',
+                'items' => [
+                    [
+                        'label' => 'Dashboard',
+                        'route' => 'admin.dashboard',
+                        'active' => request()->routeIs('admin.dashboard'),
+                        'badge' => null,
+                        'badge_tone' => 'neutral',
+                        'icon' => '<path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z"/>',
+                    ],
+                    [
+                        'label' => 'Pesanan',
+                        'route' => 'admin.pesanan.index',
+                        'active' => request()->routeIs('admin.pesanan.*'),
+                        'badge' => null,
+                        'badge_tone' => 'neutral',
+                        'icon' => '<path stroke-linecap="round" stroke-linejoin="round" d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 002.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 00-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75 2.25 2.25 0 00-.1-.664m-5.8 0A2.251 2.251 0 0113.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25z"/>',
+                    ],
+                    [
+                        'label' => 'Teknisi',
+                        'route' => 'admin.teknisi.index',
+                        'active' => request()->routeIs('admin.teknisi.*'),
+                        'badge' => $sidebarPendingTeknisi > 0 ? $sidebarPendingTeknisi . ' baru' : $sidebarTeknisiCount,
+                        'badge_tone' => $sidebarPendingTeknisi > 0 ? 'sand' : 'neutral',
+                        'icon' => '<path stroke-linecap="round" stroke-linejoin="round" d="M11.42 15.17L17.25 21A2.652 2.652 0 0021 17.25l-5.877-5.877M11.42 15.17l2.496-3.03c.317-.384.74-.626 1.208-.766M11.42 15.17l-4.655 5.653a2.548 2.548 0 11-3.586-3.586l6.837-5.63m5.108-.233c.55-.164 1.163-.188 1.743-.14a4.5 4.5 0 004.486-6.336l-3.276 3.277a3.004 3.004 0 01-2.25-2.25l3.276-3.276a4.5 4.5 0 00-6.336 4.486c.091 1.076-.071 2.264-.904 2.95l-.102.085"/>',
+                    ],
+                    [
+                        'label' => 'Pelanggan',
+                        'route' => 'admin.pelanggan.index',
+                        'active' => request()->routeIs('admin.pelanggan.*'),
+                        'badge' => null,
+                        'badge_tone' => 'neutral',
+                        'icon' => '<path stroke-linecap="round" stroke-linejoin="round" d="M15 19.128a9.38 9.38 0 002.625.372 9.337 9.337 0 004.121-.952 4.125 4.125 0 00-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 018.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0111.964-3.07M12 6.375a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zm8.25 2.25a2.625 2.625 0 11-5.25 0 2.625 2.625 0 015.25 0z"/>',
+                    ],
+                ],
+            ],
+            [
+                'heading' => 'Layanan & Keuangan',
+                'items' => [
+                    [
+                        'label' => 'Layanan & Harga',
+                        'route' => 'admin.layanan.index',
+                        'active' => request()->routeIs('admin.layanan.*'),
+                        'badge' => null,
+                        'badge_tone' => 'neutral',
+                        'icon' => '<path stroke-linecap="round" stroke-linejoin="round" d="M9.568 3H5.25A2.25 2.25 0 003 5.25v4.318c0 .597.237 1.17.659 1.591l9.581 9.581c.699.699 1.78.872 2.607.33a18.095 18.095 0 005.223-5.223c.542-.827.369-1.908-.33-2.607L11.16 3.66A2.25 2.25 0 009.568 3z"/><path stroke-linecap="round" stroke-linejoin="round" d="M6 6h.008v.008H6V6z"/>',
+                    ],
+                    [
+                        'label' => 'Transaksi',
+                        'route' => 'admin.transaksi.index',
+                        'active' => request()->routeIs('admin.transaksi.*'),
+                        'badge' => null,
+                        'badge_tone' => 'neutral',
+                        'icon' => '<path stroke-linecap="round" stroke-linejoin="round" d="M2.25 18.75a60.07 60.07 0 0115.797 2.101c.727.198 1.453-.342 1.453-1.096V18.75M3.75 4.5v.75A.75.75 0 013 6h-.75m0 0v-.375c0-.621.504-1.125 1.125-1.125H20.25M2.25 6v9m18-10.5v.75c0 .414.336.75.75.75h.75m-1.5-1.5h.375c.621 0 1.125.504 1.125 1.125v9.75c0 .621-.504 1.125-1.125 1.125h-.375m1.5-1.5H21a.75.75 0 00-.75.75v.75m0 0H3.75m0 0h-.375a1.125 1.125 0 01-1.125-1.125V15m1.5 1.5v-.75A.75.75 0 003 15h-.75M15 10.5a3 3 0 11-6 0 3 3 0 016 0zm3 0h.008v.008H18V10.5zm-12 0h.008v.008H6V10.5z"/>',
+                    ],
+                    [
+                        'label' => 'Laporan',
+                        'route' => 'admin.laporan.index',
+                        'active' => request()->routeIs('admin.laporan.*'),
+                        'badge' => null,
+                        'badge_tone' => 'neutral',
+                        'icon' => '<path stroke-linecap="round" stroke-linejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 013 19.875v-6.75zM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V8.625zM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V4.125z"/>',
+                    ],
+                ],
+            ],
+        ];
     @endphp
 
-    <!-- Fixed Left Sidebar (w-64) -->
-    <aside class="w-64 bg-white border-r border-[#E2E8F0] fixed inset-y-0 left-0 z-30 flex flex-col justify-between">
-        <div>
-            <!-- Logo Brand Header -->
-            <div class="h-16 px-6 flex items-center gap-3 border-b border-slate-100">
-                <img src="{{ asset('logo_acpair.png') }}" alt="AcPair Logo" class="w-8 h-8 object-contain">
-                <a href="{{ route('admin.dashboard') }}" class="text-[18px] font-extrabold tracking-tight text-[#0B63B8]">
-                    AcPair Admin
+    <!-- Mobile Backdrop Overlay -->
+    <div id="acSidebarBackdrop" class="fixed inset-0 z-30 hidden bg-[#2B2D42]/35 backdrop-blur-sm lg:hidden" aria-hidden="true"></div>
+
+    <!-- Responsive Left Sidebar (Soft Cream White #FFFFFF) -->
+    <aside
+        id="acSidebar"
+        aria-label="Menu navigasi admin"
+        class="fixed inset-y-0 left-0 z-40 w-[260px] bg-white border-r border-[#EAE7E1] flex flex-col justify-between transform -translate-x-full lg:translate-x-0 transition-transform duration-200 ease-out"
+    >
+        <!-- Top Brand & Navigation -->
+        <div class="flex flex-col min-h-0 flex-1 overflow-y-auto">
+            <!-- Brand Header -->
+            <div class="h-16 px-5 flex items-center justify-between border-b border-[#EAE7E1] shrink-0">
+                <a href="{{ route('admin.dashboard') }}" class="flex items-center gap-3 min-w-0">
+                    <div class="w-9 h-9 rounded-xl bg-[#E0F2FE] border border-[#38BDF8]/30 flex items-center justify-center p-1.5 shrink-0">
+                        <img src="{{ asset('logo_acpair.png') }}" alt="Logo AcPair" class="w-full h-full object-contain">
+                    </div>
+                    <div class="min-w-0">
+                        <div class="text-[16px] font-extrabold tracking-tight text-[#2B2D42] leading-tight truncate">
+                            AcPair
+                        </div>
+                        <div class="text-[11px] font-medium text-[#6E7385] leading-tight">
+                            Panel Admin
+                        </div>
+                    </div>
                 </a>
+
+                <button
+                    type="button"
+                    data-drawer-close
+                    aria-label="Tutup menu"
+                    class="lg:hidden w-9 h-9 rounded-xl border border-[#EAE7E1] text-[#6E7385] hover:text-[#2B2D42] hover:bg-[#F8F7F4] flex items-center justify-center cursor-pointer"
+                >
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+                    </svg>
+                </button>
             </div>
 
-            <!-- Navigation Menu -->
-            <nav class="p-3.5 space-y-1">
-                @php
-                    $navItems = [
-                        [
-                            'label' => 'Dashboard',
-                            'route' => 'admin.dashboard',
-                            'active' => request()->routeIs('admin.dashboard'),
-                            'badge' => null,
-                            'icon' => '<path stroke-linecap="round" stroke-linejoin="round" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zm10 0a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zm10 0a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"/>',
-                        ],
-                        [
-                            'label' => 'Teknisi',
-                            'route' => 'admin.teknisi.index',
-                            'active' => request()->routeIs('admin.teknisi.*'),
-                            'badge' => $sidebarTeknisiCount,
-                            'icon' => '<path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/>',
-                        ],
-                        [
-                            'label' => 'Pelanggan',
-                            'route' => 'admin.pelanggan.index',
-                            'active' => request()->routeIs('admin.pelanggan.*'),
-                            'badge' => null,
-                            'icon' => '<path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/>',
-                        ],
-                        [
-                            'label' => 'Pesanan',
-                            'route' => 'admin.pesanan.index',
-                            'active' => request()->routeIs('admin.pesanan.*'),
-                            'badge' => null,
-                            'icon' => '<path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"/>',
-                        ],
-                        [
-                            'label' => 'Layanan & Harga',
-                            'route' => 'admin.layanan.index',
-                            'active' => request()->routeIs('admin.layanan.*'),
-                            'badge' => null,
-                            'icon' => '<path stroke-linecap="round" stroke-linejoin="round" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z"/>',
-                        ],
-                        [
-                            'label' => 'Transaksi',
-                            'route' => 'admin.transaksi.index',
-                            'active' => request()->routeIs('admin.transaksi.*'),
-                            'badge' => null,
-                            'icon' => '<path stroke-linecap="round" stroke-linejoin="round" d="M9 14l6-6m-5.5.5h.01m4.99 5h.01M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16l3.5-2 3.5 2 3.5-2 3.5 2z"/>',
-                        ],
-                        [
-                            'label' => 'Laporan',
-                            'route' => 'admin.laporan.index',
-                            'active' => request()->routeIs('admin.laporan.*'),
-                            'badge' => null,
-                            'icon' => '<path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/>',
-                        ],
-                    ];
-                @endphp
+            <!-- Navigation Groups -->
+            <nav class="p-3.5 space-y-5">
+                @foreach ($navGroups as $group)
+                    <div>
+                        <p class="px-3 mb-2 text-[11px] font-bold uppercase tracking-wider text-[#6E7385]">
+                            {{ $group['heading'] }}
+                        </p>
+                        <div class="space-y-1">
+                            @foreach ($group['items'] as $item)
+                                <a
+                                    href="{{ route($item['route']) }}"
+                                    class="ac-nav-link {{ $item['active'] ? 'is-active' : '' }}"
+                                    @if ($item['active']) aria-current="page" @endif
+                                >
+                                    <span class="flex items-center gap-3 min-w-0">
+                                        <svg class="w-[18px] h-[18px] shrink-0 {{ $item['active'] ? 'text-[#0369A1]' : 'text-[#6E7385]' }}" fill="none" stroke="currentColor" stroke-width="1.85" viewBox="0 0 24 24" aria-hidden="true">
+                                            {!! $item['icon'] !!}
+                                        </svg>
+                                        <span class="truncate">{{ $item['label'] }}</span>
+                                    </span>
 
-                @foreach ($navItems as $item)
-                    <a
-                        href="{{ route($item['route']) }}"
-                        class="group flex items-center justify-between px-3.5 py-2.5 rounded-xl text-[13.5px] font-semibold transition-all {{ $item['active'] ? 'bg-[#EBF4FF] text-[#0B63B8] border-l-4 border-[#0B63B8]' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900' }}"
-                    >
-                        <div class="flex items-center gap-3">
-                            <svg class="w-4 h-4 {{ $item['active'] ? 'text-[#0B63B8]' : 'text-slate-400 group-hover:text-slate-600' }}" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                                {!! $item['icon'] !!}
-                            </svg>
-                            <span>{{ $item['label'] }}</span>
+                                    @if ($item['badge'] !== null)
+                                        @if ($item['badge_tone'] === 'sand')
+                                            <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#FBF3EE] text-[#8A4A28] border border-[#E6B89C] shrink-0">
+                                                {{ $item['badge'] }}
+                                            </span>
+                                        @else
+                                            <span class="px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums {{ $item['active'] ? 'bg-white text-[#0369A1]' : 'bg-[#F2F0EB] text-[#6E7385]' }} shrink-0">
+                                                {{ $item['badge'] }}
+                                            </span>
+                                        @endif
+                                    @endif
+                                </a>
+                            @endforeach
                         </div>
-                        @if ($item['badge'] !== null)
-                            <span class="px-2 py-0.5 text-[11px] font-bold rounded-full {{ $item['active'] ? 'bg-[#0B63B8] text-white' : 'bg-slate-100 text-slate-600' }}">
-                                {{ $item['badge'] }}
-                            </span>
-                        @endif
-                    </a>
+                    </div>
                 @endforeach
             </nav>
         </div>
 
         <!-- Bottom Admin Profile & Logout -->
-        <div class="p-4 border-t border-[#E2E8F0] bg-white">
-            <div class="flex items-center gap-3 mb-3">
-                <div class="w-10 h-10 rounded-full bg-[#EBF4FF] border border-blue-200 text-[#0B63B8] font-extrabold text-xs flex items-center justify-center shrink-0">
+        <div class="p-4 border-t border-[#EAE7E1] bg-white shrink-0">
+            <div class="flex items-center gap-3 mb-3 px-1">
+                <div class="w-10 h-10 rounded-full bg-[#E0F2FE] border border-[#38BDF8]/40 text-[#0369A1] font-bold text-xs flex items-center justify-center shrink-0">
                     {{ $initials }}
                 </div>
                 <div class="min-w-0">
-                    <p class="text-xs font-extrabold text-slate-900 truncate">{{ $adminNama }}</p>
-                    <p class="text-[11px] font-medium text-slate-500 truncate">Operations Lead • {{ '@' . $adminUsername }}</p>
+                    <p class="text-[13px] font-bold text-[#2B2D42] truncate">{{ $adminNama }}</p>
+                    <p class="text-[11.5px] text-[#6E7385] truncate">Admin &middot; {{ '@' . $adminUsername }}</p>
                 </div>
             </div>
 
-            <form method="POST" action="{{ route('admin.logout') }}">
+            <form
+                method="POST"
+                action="{{ route('admin.logout') }}"
+                data-confirm-title="Keluar dari AcPair Admin?"
+                data-confirm-message="Sesi Anda akan diakhiri dan Anda perlu masuk kembali untuk membuka halaman admin."
+                data-confirm-button="Ya, Keluar"
+                data-confirm-tone="danger"
+            >
                 @csrf
                 <button
                     type="submit"
-                    class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-red-600 hover:bg-red-50 transition-colors"
+                    class="w-full min-h-[40px] flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-[13px] font-semibold text-[#DC2626] bg-[#FEF2F2]/70 hover:bg-[#FEF2F2] border border-[#FECACA]/70 transition cursor-pointer"
                 >
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/>
+                    <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9"/>
                     </svg>
-                    <span>Logout</span>
+                    <span>Keluar</span>
                 </button>
             </form>
         </div>
     </aside>
 
-    <!-- Main Content Wrapper -->
-    <div class="flex-1 ml-64 flex flex-col min-h-screen">
-        <!-- Top White Header -->
-        <header class="h-16 bg-white border-b border-[#E2E8F0] px-8 flex items-center justify-between sticky top-0 z-20">
-            <div class="flex items-center gap-2">
-                <h2 class="text-[15px] font-extrabold text-slate-900">
+    <!-- Main Content Area (Responsive: full width mobile, offset 260px on desktop) -->
+    <div class="lg:pl-[260px] flex flex-col min-h-screen">
+        <!-- Sticky Top Header -->
+        <header class="sticky top-0 z-20 h-16 bg-white/95 backdrop-blur-sm border-b border-[#EAE7E1] px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+                <!-- Mobile Menu Button -->
+                <button
+                    type="button"
+                    data-drawer-open
+                    aria-label="Buka menu navigasi"
+                    class="lg:hidden inline-flex items-center gap-1.5 h-10 px-3 rounded-xl bg-[#F8F7F4] border border-[#EAE7E1] text-xs font-bold text-[#2B2D42] hover:bg-[#F2F0EB] transition cursor-pointer shrink-0"
+                >
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5"/>
+                    </svg>
+                    <span>Menu</span>
+                </button>
+
+                <div class="text-[15px] font-bold text-[#2B2D42] truncate">
                     @yield('header_title', 'Dashboard')
-                </h2>
+                </div>
             </div>
 
-            <div class="flex items-center gap-4">
-                <!-- Global / Page Search Form -->
-                <form method="GET" action="@yield('search_action', url()->current())" class="relative w-80">
-                    <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 pointer-events-none">
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0z"/>
+            <div class="flex items-center gap-2.5 sm:gap-3 flex-1 justify-end max-w-md">
+                <!-- Simple Search Box -->
+                <form method="GET" action="@yield('search_action', url()->current())" class="relative flex-1 max-w-xs">
+                    <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-[#6E7385] pointer-events-none">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z"/>
                         </svg>
                     </span>
                     <input
-                        type="text"
+                        type="search"
                         name="q"
                         value="{{ request('q') }}"
-                        placeholder="@yield('search_placeholder', 'Cari tiket, pelanggan, teknisi...')"
-                        class="w-full pl-10 pr-4 py-2 bg-[#F8FAFC] border border-[#E2E8F0] rounded-full text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-[#0B63B8] focus:bg-white transition"
+                        placeholder="@yield('search_placeholder', 'Cari data...')"
+                        aria-label="Pencarian"
+                        class="w-full h-10 pl-10 {{ request('q') ? 'pr-9' : 'pr-4' }} rounded-xl bg-[#F8F7F4] border border-[#EAE7E1] text-[13px] text-[#2B2D42] placeholder-[#6E7385]/80 focus:outline-none focus:bg-white focus:border-[#38BDF8] focus:ring-2 focus:ring-[#38BDF8]/25 transition"
                     >
+                    @if (request('q'))
+                        <a
+                            href="{{ url()->current() }}"
+                            title="Hapus pencarian"
+                            aria-label="Hapus pencarian"
+                            class="absolute inset-y-0 right-0 pr-3 flex items-center text-[#6E7385] hover:text-[#2B2D42]"
+                        >
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+                            </svg>
+                        </a>
+                    @endif
                 </form>
 
-                <!-- Notification Bell -->
+                <!-- Shortcut Verifikasi Teknisi -->
                 <a
                     href="{{ route('admin.teknisi.index', ['filter' => 'menunggu']) }}"
-                    title="{{ $sidebarPendingTeknisi }} Teknisi Menunggu Verifikasi"
-                    class="relative w-9 h-9 rounded-full bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center text-slate-600 hover:text-[#0B63B8] hover:border-blue-200 transition"
+                    title="{{ $sidebarPendingTeknisi > 0 ? $sidebarPendingTeknisi . ' teknisi menunggu verifikasi' : 'Tidak ada antrian verifikasi teknisi' }}"
+                    aria-label="{{ $sidebarPendingTeknisi }} teknisi menunggu verifikasi"
+                    class="relative inline-flex items-center justify-center gap-2 h-10 {{ $sidebarPendingTeknisi > 0 ? 'px-3 bg-[#FBF3EE] border-[#E6B89C] text-[#8A4A28] hover:bg-[#F5E5DA]' : 'w-10 bg-[#F8F7F4] border-[#EAE7E1] text-[#6E7385] hover:text-[#2B2D42] hover:bg-[#F2F0EB]' }} rounded-xl border transition shrink-0"
                 >
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/>
+                    <svg class="w-[18px] h-[18px]" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M14.857 17.082a23.848 23.848 0 005.454-1.31A8.967 8.967 0 0118 9.75v-.7V9A6 6 0 006 9v.75a8.967 8.967 0 01-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 01-5.714 0m5.714 0a3 3 0 11-5.714 0"/>
                     </svg>
                     @if ($sidebarPendingTeknisi > 0)
-                        <span class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-red-500 ring-2 ring-white"></span>
+                        <span class="text-xs font-bold tabular-nums">{{ $sidebarPendingTeknisi }}</span>
                     @endif
                 </a>
             </div>
         </header>
 
-        <!-- Page Body -->
-        <main class="flex-1 p-8">
+        <!-- Main Workspace Body -->
+        <main id="main-content" class="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto">
+            <!-- Global Flash Messages -->
             @if (session('success'))
-                <div class="mb-6 px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center justify-between">
-                    <div class="flex items-center gap-2.5">
-                        <svg class="w-4 h-4 text-emerald-600 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                <div data-alert-box data-auto-dismiss="5000" role="status" aria-live="polite" class="ac-alert ac-alert-success mb-6">
+                    <div class="flex items-start gap-2.5">
+                        <svg class="w-5 h-5 text-[#059669] shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
                         </svg>
                         <span>{{ session('success') }}</span>
                     </div>
+                    <button type="button" data-dismiss-alert aria-label="Tutup pesan" class="text-[#065F46]/70 hover:text-[#065F46] p-1 -m-1 rounded-lg transition cursor-pointer">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+                        </svg>
+                    </button>
                 </div>
             @endif
 
             @if (session('error'))
-                <div class="mb-6 px-4 py-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-semibold flex items-center justify-between">
-                    <div class="flex items-center gap-2.5">
-                        <svg class="w-4 h-4 text-red-600 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                <div data-alert-box role="alert" aria-live="assertive" class="ac-alert ac-alert-error mb-6">
+                    <div class="flex items-start gap-2.5">
+                        <svg class="w-5 h-5 text-[#DC2626] shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z"/>
                         </svg>
                         <span>{{ session('error') }}</span>
                     </div>
+                    <button type="button" data-dismiss-alert aria-label="Tutup pesan" class="text-[#991B1B]/70 hover:text-[#991B1B] p-1 -m-1 rounded-lg transition cursor-pointer">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+                        </svg>
+                    </button>
                 </div>
             @endif
 
             @if ($errors->any())
-                <div class="mb-6 px-4 py-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-semibold">
-                    <ul class="list-disc list-inside space-y-1">
-                        @foreach ($errors->all() as $err)
-                            <li>{{ $err }}</li>
-                        @endforeach
-                    </ul>
+                <div data-alert-box role="alert" aria-live="assertive" class="ac-alert ac-alert-error mb-6">
+                    <div class="flex items-start gap-2.5">
+                        <svg class="w-5 h-5 text-[#DC2626] shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z"/>
+                        </svg>
+                        <div>
+                            <div class="font-bold">Periksa kembali data yang Anda masukkan:</div>
+                            <ul class="list-disc list-inside mt-1 space-y-0.5 font-medium">
+                                @foreach ($errors->all() as $err)
+                                    <li>{{ $err }}</li>
+                                @endforeach
+                            </ul>
+                        </div>
+                    </div>
+                    <button type="button" data-dismiss-alert aria-label="Tutup pesan" class="text-[#991B1B]/70 hover:text-[#991B1B] p-1 -m-1 rounded-lg transition cursor-pointer">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+                        </svg>
+                    </button>
                 </div>
             @endif
 
@@ -227,6 +341,53 @@
         </main>
     </div>
 
+    <!-- Global Confirmation Modal (Untuk Aksi Sensitif / Destruktif) -->
+    <div id="acConfirmModal" role="dialog" aria-modal="true" aria-labelledby="acConfirmTitle" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-[#2B2D42]/45 backdrop-blur-sm">
+        <div class="ac-card-elevated w-full max-w-md p-6 ac-animate-in">
+            <div class="flex items-start justify-between gap-3 mb-3">
+                <h3 id="acConfirmTitle" class="text-base font-bold text-[#2B2D42]">Konfirmasi</h3>
+                <button type="button" data-confirm-cancel aria-label="Tutup dialog" class="w-8 h-8 rounded-lg text-[#6E7385] hover:text-[#2B2D42] hover:bg-[#F8F7F4] flex items-center justify-center cursor-pointer">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+                    </svg>
+                </button>
+            </div>
+            <p id="acConfirmMessage" class="text-sm text-[#6E7385] leading-relaxed"></p>
+            <p id="acConfirmNote" class="hidden mt-3 p-3 rounded-xl bg-[#FBF3EE] border border-[#E6B89C] text-xs font-medium text-[#8A4A28]"></p>
+            <div class="flex items-center justify-end gap-2.5 mt-6">
+                <button type="button" data-confirm-cancel class="ac-btn-secondary">
+                    Batal
+                </button>
+                <button type="button" id="acConfirmOk" class="ac-btn-primary">
+                    Ya, Lanjutkan
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Global Image Lightbox Modal (Untuk Perbesar Foto Dokumen / Bukti) -->
+    <div id="acLightboxModal" role="dialog" aria-modal="true" aria-labelledby="acLightboxCaption" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-[#2B2D42]/75 backdrop-blur-sm">
+        <div class="bg-white rounded-2xl border border-[#EAE7E1] max-w-4xl w-full overflow-hidden shadow-xl">
+            <div class="px-5 py-3.5 border-b border-[#EAE7E1] flex items-center justify-between gap-3">
+                <span id="acLightboxCaption" class="text-sm font-bold text-[#2B2D42] truncate">Pratinjau Dokumen</span>
+                <div class="flex items-center gap-2 shrink-0">
+                    <a id="acLightboxNewTab" href="#" target="_blank" rel="noopener" class="ac-btn-secondary min-h-[36px] text-xs px-3">
+                        Buka Tab Baru
+                    </a>
+                    <button type="button" data-lightbox-close aria-label="Tutup pratinjau" class="w-9 h-9 rounded-xl border border-[#EAE7E1] text-[#6E7385] hover:text-[#2B2D42] hover:bg-[#F8F7F4] flex items-center justify-center cursor-pointer">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+                        </svg>
+                    </button>
+                </div>
+            </div>
+            <div class="p-4 bg-[#F8F7F4] flex items-center justify-center max-h-[78vh] overflow-auto">
+                <img id="acLightboxImage" src="" alt="Pratinjau gambar" class="max-w-full max-h-[70vh] object-contain rounded-xl">
+            </div>
+        </div>
+    </div>
+
+    <script src="{{ asset('js/acpair-admin.js') }}?v={{ @filemtime(public_path('js/acpair-admin.js')) ?: time() }}" defer></script>
     @stack('scripts')
 </body>
 </html>

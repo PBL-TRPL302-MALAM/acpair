@@ -3,179 +3,307 @@
 @section('title', 'Transaksi Pembayaran')
 @section('header_title', 'Transaksi')
 @section('search_action', route('admin.transaksi.index'))
-@section('search_placeholder', 'Cari ID transaksi, pelanggan, metode pembayaran...')
+@section('search_placeholder', 'Cari ID transaksi, pelanggan, atau metode...')
 
 @section('content')
-    <!-- Page Heading -->
-    <div class="flex flex-wrap items-center justify-between gap-4 mb-6">
+    @php
+        $hasActiveFilters = ($statusFilter !== 'semua') || ($search !== '');
+        $persenLunas = $kpi['total_transaksi'] > 0
+            ? min(100, round(($kpi['count_settlement'] / $kpi['total_transaksi']) * 100))
+            : 0;
+        $persenQris = $kpi['total_transaksi'] > 0
+            ? min(100, round(($kpi['count_qris'] / $kpi['total_transaksi']) * 100))
+            : 0;
+    @endphp
+
+    <!-- Judul Halaman -->
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
         <div>
-            <h1 class="text-2xl font-extrabold text-slate-900 tracking-tight">Transaksi Pembayaran</h1>
-            <p class="text-xs text-slate-500 mt-1">
-                Rekapitulasi riwayat pembayaran pesanan pelanggan melalui QRIS maupun Tunai beserta status settlement.
+            <h1 class="text-2xl font-extrabold text-[#2B2D42] tracking-tight">Transaksi Pembayaran</h1>
+            <p class="text-[13.5px] text-[#6E7385] mt-1">
+                Rekap riwayat pembayaran servis AC pelanggan melalui QRIS maupun Tunai beserta status pelunasan.
+            </p>
+        </div>
+
+        @if ($kpi['count_pending'] > 0 && $statusFilter !== 'pending')
+            <a
+                href="{{ route('admin.transaksi.index', ['status' => 'pending']) }}"
+                class="ac-btn-sand self-start sm:self-auto"
+            >
+                <span>Menunggu Bayar</span>
+                <span class="px-2 py-0.5 rounded-full text-xs font-bold bg-white text-[#8A4A28] tabular-nums">
+                    {{ $kpi['count_pending'] }}
+                </span>
+            </a>
+        @endif
+    </div>
+
+    <!-- 4 Kartu Ringkasan -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
+        <!-- Total Pembayaran Masuk -->
+        <a
+            href="{{ route('admin.transaksi.index', ['status' => 'settlement']) }}"
+            class="ac-card-interactive p-5 flex flex-col justify-between {{ $statusFilter === 'settlement' ? 'ring-2 ring-[#38BDF8]/40 border-[#38BDF8]/60' : '' }}"
+        >
+            <div class="flex items-start justify-between gap-3">
+                <span class="text-[13px] font-semibold text-[#6E7385]">Pembayaran Masuk</span>
+                <div class="w-10 h-10 rounded-xl bg-[#ECFDF5] text-[#059669] flex items-center justify-center shrink-0">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 18.75a60.07 60.07 0 0115.797 2.101c.727.198 1.453-.342 1.453-1.096V18.75M3.75 4.5v.75A.75.75 0 013 6h-.75m0 0v-.375c0-.621.504-1.125 1.125-1.125H20.25M2.25 6v9m18-10.5v.75c0 .414.336.75.75.75h.75m-1.5-1.5h.375c.621 0 1.125.504 1.125 1.125v9.75c0 .621-.504 1.125-1.125 1.125h-.375m1.5-1.5H21a.75.75 0 00-.75.75v.75m0 0H3.75m0 0h-.375a1.125 1.125 0 01-1.125-1.125V15m1.5 1.5v-.75A.75.75 0 003 15h-.75M15 10.5a3 3 0 11-6 0 3 3 0 016 0z"/>
+                    </svg>
+                </div>
+            </div>
+            <div class="my-3">
+                <span class="text-[24px] font-extrabold text-[#065F46] tabular-nums leading-none">
+                    Rp {{ number_format($kpi['total_nominal'], 0, ',', '.') }}
+                </span>
+            </div>
+            <p class="text-xs font-medium text-[#6E7385]">
+                Total dana yang sudah berstatus lunas
+            </p>
+        </a>
+
+        <!-- Transaksi Lunas -->
+        <a
+            href="{{ route('admin.transaksi.index', ['status' => 'settlement']) }}"
+            class="ac-card-interactive p-5 flex flex-col justify-between"
+        >
+            <div class="flex items-start justify-between gap-3">
+                <span class="text-[13px] font-semibold text-[#6E7385]">Transaksi Lunas</span>
+                <div class="w-10 h-10 rounded-xl bg-[#E0F2FE] text-[#0369A1] flex items-center justify-center shrink-0">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                    </svg>
+                </div>
+            </div>
+            <div class="my-3 flex items-baseline gap-1.5">
+                <span class="text-[28px] font-extrabold text-[#2B2D42] tabular-nums leading-none">
+                    {{ number_format($kpi['count_settlement']) }}
+                </span>
+                <span class="text-xs font-semibold text-[#6E7385] tabular-nums">
+                    / {{ $kpi['total_transaksi'] }} catatan
+                </span>
+            </div>
+            <div>
+                <div class="ac-progress-track mb-2" aria-hidden="true">
+                    <div class="ac-progress-fill" style="width: {{ $persenLunas }}%"></div>
+                </div>
+                <p class="text-xs font-medium text-[#6E7385] tabular-nums">
+                    {{ $persenLunas }}% pembayaran selesai dilunasi
+                </p>
+            </div>
+        </a>
+
+        <!-- Menunggu Pembayaran -->
+        <a
+            href="{{ route('admin.transaksi.index', ['status' => 'pending']) }}"
+            class="ac-card-interactive p-5 flex flex-col justify-between {{ $kpi['count_pending'] > 0 ? 'border-l-4 border-l-[#E6B89C]' : '' }} {{ $statusFilter === 'pending' ? 'ring-2 ring-[#E6B89C] border-[#E6B89C]' : '' }}"
+        >
+            <div class="flex items-start justify-between gap-3">
+                <span class="text-[13px] font-semibold text-[#6E7385]">Menunggu Bayar</span>
+                <div class="w-10 h-10 rounded-xl bg-[#FBF3EE] border border-[#E6B89C]/70 text-[#8A4A28] flex items-center justify-center shrink-0">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                    </svg>
+                </div>
+            </div>
+            <div class="my-3 flex items-baseline gap-1.5">
+                <span class="text-[28px] font-extrabold {{ $kpi['count_pending'] > 0 ? 'text-[#8A4A28]' : 'text-[#2B2D42]' }} tabular-nums leading-none">
+                    {{ number_format($kpi['count_pending']) }}
+                </span>
+                <span class="text-xs font-semibold text-[#6E7385]">transaksi</span>
+            </div>
+            <p class="text-xs font-medium {{ $kpi['count_pending'] > 0 ? 'text-[#8A4A28]' : 'text-[#6E7385]' }}">
+                {{ $kpi['count_pending'] > 0 ? 'Belum dilunasi oleh pelanggan' : 'Tidak ada tagihan tertunda' }}
+            </p>
+        </a>
+
+        <!-- Pembayaran via QRIS -->
+        <div class="ac-card p-5 flex flex-col justify-between">
+            <div class="flex items-start justify-between gap-3">
+                <span class="text-[13px] font-semibold text-[#6E7385]">Pembayaran QRIS</span>
+                <div class="w-10 h-10 rounded-xl bg-[#E0F2FE] text-[#0369A1] flex items-center justify-center shrink-0">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 4.875c0-.621.504-1.125 1.125-1.125h4.5c.621 0 1.125.504 1.125 1.125v4.5c0 .621-.504 1.125-1.125 1.125h-4.5A1.125 1.125 0 013.75 9.375v-4.5zM3.75 14.625c0-.621.504-1.125 1.125-1.125h4.5c.621 0 1.125.504 1.125 1.125v4.5c0 .621-.504 1.125-1.125 1.125h-4.5a1.125 1.125 0 01-1.125-1.125v-4.5zM13.5 4.875c0-.621.504-1.125 1.125-1.125h4.5c.621 0 1.125.504 1.125 1.125v4.5c0 .621-.504 1.125-1.125 1.125h-4.5A1.125 1.125 0 0113.5 9.375v-4.5z"/>
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M13.5 14.625h2.25v2.25H13.5v-2.25zm4.5 0h2.25v2.25H18v-2.25zm-4.5 4.5h2.25v2.25H13.5v-2.25zm4.5 0h2.25v2.25H18v-2.25z"/>
+                    </svg>
+                </div>
+            </div>
+            <div class="my-3 flex items-baseline gap-1.5">
+                <span class="text-[28px] font-extrabold text-[#0369A1] tabular-nums leading-none">
+                    {{ number_format($kpi['count_qris']) }}
+                </span>
+                <span class="text-xs font-semibold text-[#6E7385]">transaksi</span>
+            </div>
+            <p class="text-xs font-medium text-[#6E7385] tabular-nums">
+                {{ $persenQris }}% menggunakan pembayaran non-tunai
             </p>
         </div>
     </div>
 
-    <!-- 4 KPI Cards -->
-    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-        <div class="bg-white rounded-2xl border border-[#E2E8F0] p-5 flex flex-col justify-between">
-            <div class="flex items-start justify-between">
-                <span class="text-xs font-semibold text-slate-500">Total Nilai Settlement</span>
-                <div class="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8V7m0 1v8m0 0v1"/>
-                    </svg>
-                </div>
-            </div>
-            <div class="my-2">
-                <span class="text-2xl font-black text-emerald-600">Rp {{ number_format($kpi['total_nominal'], 0, ',', '.') }}</span>
-            </div>
-            <div class="text-[11px] font-semibold text-slate-500">
-                Dana terverifikasi masuk (<code class="text-emerald-700 font-bold">settlement</code>)
-            </div>
+    <!-- Bar Filter Status -->
+    <div class="ac-card p-3.5 sm:p-4 mb-5 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-1.5 bg-[#F8F7F4] p-1 rounded-xl border border-[#EAE7E1]">
+            @php
+                $statusTabs = [
+                    'semua' => 'Semua Status',
+                    'settlement' => 'Lunas',
+                    'pending' => 'Menunggu Bayar',
+                    'gagal' => 'Gagal',
+                ];
+            @endphp
+
+            @foreach ($statusTabs as $key => $label)
+                @php $isActiveTab = $statusFilter === $key; @endphp
+                <a
+                    href="{{ route('admin.transaksi.index', array_filter(['status' => $key, 'q' => $search])) }}"
+                    class="px-3.5 py-2 rounded-lg text-xs font-bold transition {{ $isActiveTab ? 'bg-white text-[#2B2D42] shadow-sm border border-[#EAE7E1]' : 'text-[#6E7385] hover:text-[#2B2D42]' }}"
+                >
+                    {{ $label }}
+                </a>
+            @endforeach
         </div>
 
-        <div class="bg-white rounded-2xl border border-[#E2E8F0] p-5 flex flex-col justify-between">
-            <div class="flex items-start justify-between">
-                <span class="text-xs font-semibold text-slate-500">Transaksi Lunas (Settlement)</span>
-                <div class="w-8 h-8 rounded-lg bg-[#EBF4FF] text-[#0B63B8] flex items-center justify-center">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
-                    </svg>
-                </div>
-            </div>
-            <div class="my-2">
-                <span class="text-3xl font-black text-slate-900">{{ number_format($kpi['count_settlement']) }}</span>
-            </div>
-            <div class="text-[11px] font-semibold text-emerald-600">
-                Dari {{ $kpi['total_transaksi'] }} total catatan pembayaran
-            </div>
-        </div>
-
-        <div class="bg-white rounded-2xl border border-[#E2E8F0] p-5 flex flex-col justify-between">
-            <div class="flex items-start justify-between">
-                <span class="text-xs font-semibold text-slate-500">Menunggu Pembayaran (Pending)</span>
-                <div class="w-8 h-8 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
-                    </svg>
-                </div>
-            </div>
-            <div class="my-2">
-                <span class="text-3xl font-black text-amber-700">{{ number_format($kpi['count_pending']) }}</span>
-            </div>
-            <div class="text-[11px] font-semibold text-slate-500">
-                Menunggu konfirmasi pelunasan
-            </div>
-        </div>
-
-        <div class="bg-white rounded-2xl border border-[#E2E8F0] p-5 flex flex-col justify-between">
-            <div class="flex items-start justify-between">
-                <span class="text-xs font-semibold text-slate-500">Pembayaran via QRIS</span>
-                <div class="w-8 h-8 rounded-lg bg-[#EBF4FF] text-[#0B63B8] flex items-center justify-center">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z"/>
-                    </svg>
-                </div>
-            </div>
-            <div class="my-2">
-                <span class="text-3xl font-black text-[#0B63B8]">{{ number_format($kpi['count_qris']) }}</span>
-            </div>
-            <div class="text-[11px] font-semibold text-slate-500">
-                Transaksi non-tunai bebas biaya admin
-            </div>
-        </div>
-    </div>
-
-    <!-- Filter Pill Bar -->
-    <div class="bg-white rounded-2xl border border-[#E2E8F0] p-3.5 mb-5 flex flex-wrap items-center gap-2">
-        @php
-            $statusTabs = [
-                'semua' => 'Semua Status',
-                'settlement' => 'Settlement (Lunas)',
-                'pending' => 'Pending',
-                'gagal' => 'Gagal',
-            ];
-        @endphp
-        @foreach ($statusTabs as $key => $label)
+        @if ($hasActiveFilters)
             <a
-                href="{{ route('admin.transaksi.index', array_filter(['status' => $key, 'q' => $search])) }}"
-                class="px-3.5 py-1.5 rounded-lg text-xs font-bold transition {{ $statusFilter === $key ? 'bg-[#0B63B8] text-white' : 'text-slate-600 hover:bg-slate-100' }}"
+                href="{{ route('admin.transaksi.index') }}"
+                class="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-semibold text-[#6E7385] hover:text-[#2B2D42] hover:bg-[#F8F7F4] border border-transparent hover:border-[#EAE7E1] transition"
             >
-                {{ $label }}
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+                </svg>
+                <span>Reset Filter</span>
             </a>
-        @endforeach
+        @endif
     </div>
 
-    <!-- Transaksi Table -->
-    <div class="bg-white rounded-2xl border border-[#E2E8F0] overflow-hidden">
-        <div class="overflow-x-auto">
-            <table class="w-full text-left border-collapse">
-                <thead>
-                    <tr class="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
-                        <th class="py-3.5 px-5">Transaction ID</th>
-                        <th class="py-3.5 px-4">Tiket Pesanan</th>
-                        <th class="py-3.5 px-4">Pelanggan</th>
-                        <th class="py-3.5 px-4">Layanan & Teknisi</th>
-                        <th class="py-3.5 px-4">Jenis & Metode</th>
-                        <th class="py-3.5 px-4 text-right">Jumlah</th>
-                        <th class="py-3.5 px-4">Status</th>
-                        <th class="py-3.5 px-5">Waktu Bayar</th>
-                    </tr>
-                </thead>
-                <tbody class="divide-y divide-slate-100 text-xs">
-                    @forelse ($transaksiList as $trx)
-                        @php
-                            $badge = match ($trx->status) {
-                                'settlement' => 'bg-emerald-50 text-emerald-700 border-emerald-200',
-                                'pending' => 'bg-amber-50 text-amber-700 border-amber-200',
-                                default => 'bg-red-50 text-red-700 border-red-200',
-                            };
-                        @endphp
-                        <tr class="hover:bg-slate-50/80 transition">
-                            <td class="py-4 px-5 font-extrabold text-slate-900">
-                                {{ $trx->transaction_id ?: 'TRX-' . $trx->id }}
-                            </td>
-                            <td class="py-4 px-4">
-                                <a href="{{ route('admin.pesanan.show', $trx->order_id) }}" class="font-extrabold text-[#0B63B8] hover:underline">
-                                    #ORD-{{ $trx->order_id }}
-                                </a>
-                            </td>
-                            <td class="py-4 px-4">
-                                <div class="font-bold text-slate-900">{{ $trx->nama_pelanggan }}</div>
-                                <div class="text-[11px] text-slate-500">{{ $trx->no_telepon_pelanggan }}</div>
-                            </td>
-                            <td class="py-4 px-4">
-                                <div class="font-bold text-slate-800">{{ $trx->nama_layanan }}</div>
-                                <div class="text-[11px] text-slate-500">Teknisi: {{ $trx->nama_teknisi ?? '-' }}</div>
-                            </td>
-                            <td class="py-4 px-4">
-                                <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-800 font-bold text-[11px] uppercase">
-                                    {{ $trx->metode ?? 'QRIS' }}
-                                </span>
-                                <span class="text-[11px] text-slate-400 ml-1">({{ $trx->jenis ?? 'utama' }})</span>
-                            </td>
-                            <td class="py-4 px-4 text-right font-black text-slate-900">
-                                Rp {{ number_format((float) $trx->jumlah, 0, ',', '.') }}
-                            </td>
-                            <td class="py-4 px-4">
-                                <span class="inline-flex items-center px-3 py-1 rounded-full text-[11px] font-bold border {{ $badge }}">
-                                    • {{ $trx->status }}
-                                </span>
-                            </td>
-                            <td class="py-4 px-5 text-slate-500">
-                                {{ $trx->paid_at ?? '-' }}
-                            </td>
-                        </tr>
-                    @empty
+    <!-- Tabel Transaksi Pembayaran -->
+    <section class="ac-card overflow-hidden">
+        @if ($transaksiList->isNotEmpty())
+            <div class="overflow-x-auto">
+                <table class="ac-table">
+                    <thead>
                         <tr>
-                            <td colspan="8" class="py-10 text-center text-slate-400 text-xs">
-                                Belum ada riwayat transaksi pembayaran yang tercatat.
-                            </td>
+                            <th>Transaksi &amp; Pesanan</th>
+                            <th>Pelanggan</th>
+                            <th>Layanan &amp; Teknisi</th>
+                            <th>Metode</th>
+                            <th class="text-right">Nominal</th>
+                            <th>Status</th>
+                            <th>Waktu Bayar</th>
                         </tr>
-                    @endforelse
-                </tbody>
-            </table>
-        </div>
-    </div>
+                    </thead>
+                    <tbody>
+                        @foreach ($transaksiList as $trx)
+                            @php
+                                $trxCode = $trx->transaction_id ?: 'TRX-' . $trx->id;
+                                $trxStatusMeta = match ($trx->status) {
+                                    'settlement' => ['label' => 'Lunas', 'tone' => 'success', 'sub' => 'Sudah terverifikasi'],
+                                    'pending' => ['label' => 'Menunggu', 'tone' => 'sand', 'sub' => 'Belum dibayar'],
+                                    default => ['label' => ucfirst((string) $trx->status), 'tone' => 'danger', 'sub' => 'Tidak berhasil'],
+                                };
+
+                                $metodeLabel = strtoupper((string) ($trx->metode ?? 'QRIS'));
+                                $jenisLabel = ($trx->jenis ?? 'utama') === 'tambahan' ? 'Biaya tambahan' : 'Tagihan utama';
+
+                                $waktuBayar = '-';
+                                if (!empty($trx->paid_at)) {
+                                    $waktuBayar = (string) $trx->paid_at;
+                                    try {
+                                        $waktuBayar = \Illuminate\Support\Carbon::parse($waktuBayar)->format('d M Y, H:i');
+                                    } catch (\Throwable $e) {
+                                    }
+                                }
+                            @endphp
+                            <tr class="{{ $trx->status === 'pending' ? 'bg-[#FBF3EE]/40' : '' }}">
+                                <!-- ID Transaksi & Pesanan -->
+                                <td>
+                                    <div class="flex items-center gap-2">
+                                        <span class="font-mono-data text-xs font-bold text-[#2B2D42]">
+                                            {{ $trxCode }}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            data-copy-text="{{ $trxCode }}"
+                                            title="Salin ID transaksi"
+                                            class="text-[11px] font-semibold text-[#6E7385] hover:text-[#0369A1] transition cursor-pointer"
+                                        >
+                                            <span data-copy-label>Salin</span>
+                                        </button>
+                                    </div>
+                                    <div class="mt-0.5">
+                                        <a href="{{ route('admin.pesanan.show', $trx->order_id) }}" class="font-mono-data text-xs font-semibold text-[#0369A1] hover:underline">
+                                            Pesanan #ORD-{{ $trx->order_id }}
+                                        </a>
+                                    </div>
+                                </td>
+
+                                <!-- Pelanggan -->
+                                <td>
+                                    <div class="font-bold text-[#2B2D42] text-[13.5px]">{{ $trx->nama_pelanggan }}</div>
+                                    <div class="text-xs text-[#6E7385] tabular-nums">{{ $trx->no_telepon_pelanggan }}</div>
+                                </td>
+
+                                <!-- Layanan & Teknisi -->
+                                <td>
+                                    <div class="font-semibold text-[#2B2D42] text-[13.5px]">{{ $trx->nama_layanan }}</div>
+                                    <div class="text-xs text-[#6E7385] mt-0.5">
+                                        Teknisi: <span class="font-medium text-[#2B2D42]">{{ $trx->nama_teknisi ?? 'Belum ada' }}</span>
+                                    </div>
+                                </td>
+
+                                <!-- Metode & Jenis -->
+                                <td class="whitespace-nowrap">
+                                    <x-admin.status-badge
+                                        :tone="strtolower((string) ($trx->metode ?? '')) === 'qris' ? 'mist' : 'neutral'"
+                                        :sub="$jenisLabel"
+                                    >
+                                        {{ $metodeLabel }}
+                                    </x-admin.status-badge>
+                                </td>
+
+                                <!-- Nominal -->
+                                <td class="text-right whitespace-nowrap">
+                                    <span class="font-extrabold text-[#2B2D42] text-[14px] tabular-nums">
+                                        Rp {{ number_format((float) $trx->jumlah, 0, ',', '.') }}
+                                    </span>
+                                </td>
+
+                                <!-- Status (Gaya Teks Aesthetic) -->
+                                <td class="whitespace-nowrap">
+                                    <x-admin.status-badge
+                                        :tone="$trxStatusMeta['tone']"
+                                        :sub="$trxStatusMeta['sub']"
+                                    >
+                                        {{ $trxStatusMeta['label'] }}
+                                    </x-admin.status-badge>
+                                </td>
+
+                                <!-- Waktu Bayar -->
+                                <td class="whitespace-nowrap text-xs text-[#6E7385] tabular-nums">
+                                    {{ $waktuBayar }}
+                                </td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="px-5 sm:px-6 py-3.5 border-t border-[#EAE7E1] bg-[#F8F7F4] flex flex-wrap items-center justify-between gap-2 text-xs text-[#6E7385]">
+                <span class="tabular-nums">
+                    Menampilkan <strong class="text-[#2B2D42]">{{ $transaksiList->count() }}</strong> dari <strong class="text-[#2B2D42]">{{ $kpi['total_transaksi'] }}</strong> catatan pembayaran
+                </span>
+                @if ($search !== '')
+                    <span>Kata kunci: <strong class="text-[#2B2D42]">"{{ $search }}"</strong></span>
+                @endif
+            </div>
+        @else
+            <x-admin.empty-state
+                title="Transaksi tidak ditemukan"
+                :description="$hasActiveFilters ? 'Tidak ada catatan pembayaran yang sesuai dengan status atau pencarian Anda.' : 'Belum ada riwayat transaksi pembayaran yang tercatat.'"
+                :reset-url="$hasActiveFilters ? route('admin.transaksi.index') : null"
+                reset-label="Tampilkan Semua Transaksi"
+            />
+        @endif
+    </section>
 @endsection
