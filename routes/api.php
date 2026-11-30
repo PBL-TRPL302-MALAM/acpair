@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Admin\TeknisiVerifikasiController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\LayananController;
 use App\Http\Controllers\Api\NotificationController;
@@ -57,6 +58,10 @@ Route::patch('/temuan/{id}/respon', [TemuanController::class, 'respon'])
 
 Route::prefix('teknisi')->group(function (): void {
     Route::post('/{id}/reapply', [TeknisiController::class, 'reapply'])
+        ->whereNumber('id');
+    Route::post('/{id}/dokumen', [TeknisiController::class, 'uploadDokumen'])
+        ->whereNumber('id');
+    Route::get('/{id}/dokumen/{index?}', [TeknisiVerifikasiController::class, 'dokumen'])
         ->whereNumber('id');
     Route::get('/{id}/status', [TeknisiController::class, 'status'])
         ->whereNumber('id');

@@ -6,17 +6,45 @@ use App\Http\Controllers\Controller;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 class OrderController extends Controller
 {
-    public function available(): JsonResponse
+    public function available(Request $request): JsonResponse
     {
+        $teknisiId = $request->query('teknisi_id') ?? $request->input('teknisi_id');
+
+        if (! $teknisiId && $request->bearerToken()) {
+            $tokenData = Cache::get('auth_token_' . $request->bearerToken());
+            if (is_array($tokenData) && ($tokenData['role'] ?? '') === 'teknisi') {
+                $teknisiId = $tokenData['user_id'] ?? null;
+            }
+        }
+
+        if ($teknisiId) {
+            $teknisi = DB::table('teknisi')
+                ->select('id', 'nama', 'status_verifikasi', 'status_ketersediaan')
+                ->where('id', (int) $teknisiId)
+                ->first();
+
+            if ($teknisi && $teknisi->status_ketersediaan === 'nonaktif') {
+                return response()->json([
+                    'success' => false,
+                    'code' => 'ACCOUNT_DEACTIVATED',
+                    'status_ketersediaan' => 'nonaktif',
+                    'message' => 'Akun teknisi Anda sedang dinonaktifkan oleh Admin dan tidak dapat mengakses daftar pesanan tersedia.',
+                    'data' => [],
+                ], 403);
+            }
+        }
+
         $orders = DB::table('orders')
             ->join('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
             ->join('layanan', 'orders.layanan_id', '=', 'layanan.id')
             ->leftJoin('unit_ac', 'orders.unit_ac_id', '=', 'unit_ac.id')
+            ->leftJoin('teknisi', 'orders.teknisi_id', '=', 'teknisi.id')
             ->select(
                 'orders.id',
                 'orders.pelanggan_id',
@@ -42,15 +70,26 @@ class OrderController extends Controller
                 'unit_ac.kapasitas_pk'
             )
             ->where('orders.status', 'menunggu_teknisi')
+            ->where(function ($q): void {
+                $q->whereNull('orders.teknisi_id')
+                    ->orWhere('teknisi.status_ketersediaan', '!=', 'nonaktif');
+            })
             ->orderByDesc('orders.id')
             ->get()
             ->map(function (object $order): object {
                 return $this->attachEstimasiBiaya($order);
             });
 
+        $teknisiAktif = DB::table('teknisi')
+            ->select('id', 'nama', 'no_telepon', 'domisili_kota', 'kompetensi', 'status_ketersediaan', 'rating_rata')
+            ->where('status_verifikasi', 'disetujui')
+            ->where('status_ketersediaan', '!=', 'nonaktif')
+            ->get();
+
         return response()->json([
             'success' => true,
             'data' => $orders,
+            'teknisi_aktif' => $teknisiAktif,
         ]);
     }
 
@@ -212,6 +251,20 @@ class OrderController extends Controller
         ]);
 
         $teknisiId = (int) $validated['teknisi_id'];
+
+        $teknisi = DB::table('teknisi')
+            ->select('id', 'nama', 'status_verifikasi', 'status_ketersediaan')
+            ->where('id', $teknisiId)
+            ->first();
+
+        if ($teknisi && $teknisi->status_ketersediaan === 'nonaktif') {
+            return response()->json([
+                'success' => false,
+                'code' => 'ACCOUNT_DEACTIVATED',
+                'status_ketersediaan' => 'nonaktif',
+                'message' => 'Akun teknisi Anda sedang dinonaktifkan oleh Admin dan tidak dapat menerima pesanan.',
+            ], 403);
+        }
 
         $result = DB::transaction(function () use ($id, $teknisiId): string {
             $order = DB::table('orders')

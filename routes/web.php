@@ -17,6 +17,11 @@ Route::prefix('admin')->name('admin.')->group(function (): void {
     Route::post('/login', [AdminAuthController::class, 'login'])->name('login.submit');
     Route::post('/logout', [AdminAuthController::class, 'logout'])->name('logout');
 
+    // Rute penyajian dokumen verifikasi teknisi dari storage/app/private
+    Route::get('/teknisi/{id}/dokumen/{index?}', [TeknisiVerifikasiController::class, 'dokumen'])
+        ->whereNumber('id')
+        ->name('teknisi.dokumen');
+
     // Seluruh rute portal Admin dilindungi oleh session middleware AdminAuthMiddleware
     Route::middleware(AdminAuthMiddleware::class)->group(function (): void {
         Route::get('/dashboard', [AdminPortalController::class, 'dashboard'])

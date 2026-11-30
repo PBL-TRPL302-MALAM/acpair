@@ -74,12 +74,18 @@
                     <x-admin.status-badge :tone="$statusVerifInfo['tone']" sub="Status verifikasi">
                         {{ $statusVerifInfo['label'] }}
                     </x-admin.status-badge>
-                    <x-admin.status-badge
-                        :tone="$teknisi->status_ketersediaan === 'online' ? 'mist' : 'neutral'"
-                        :sub="$teknisi->status_ketersediaan === 'online' ? 'Siap bertugas' : 'Tidak aktif'"
-                    >
-                        {{ $teknisi->status_ketersediaan === 'online' ? 'Online' : 'Offline' }}
-                    </x-admin.status-badge>
+                    @if ($teknisi->status_ketersediaan === 'nonaktif')
+                        <x-admin.status-badge tone="danger" sub="Dinonaktifkan admin">
+                            Nonaktif
+                        </x-admin.status-badge>
+                    @else
+                        <x-admin.status-badge
+                            :tone="$teknisi->status_ketersediaan === 'online' ? 'mist' : 'neutral'"
+                            :sub="$teknisi->status_ketersediaan === 'online' ? 'Siap bertugas' : 'Tidak aktif'"
+                        >
+                            {{ $teknisi->status_ketersediaan === 'online' ? 'Online' : 'Offline' }}
+                        </x-admin.status-badge>
+                    @endif
                 </div>
 
                 <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#6E7385] mt-3">
@@ -416,6 +422,12 @@
                             ? 'Nama dan foto pada KTP terbaca jelas'
                             : 'Dokumen pendukung sesuai dengan keahlian teknisi';
                         $alreadyApproved = $teknisi->status_verifikasi === 'disetujui';
+                        $docUrl = $index === 0
+                            ? route('admin.teknisi.dokumen', ['id' => $teknisi->id])
+                            : route('admin.teknisi.dokumen', ['id' => $teknisi->id, 'index' => $index]);
+                        $docDownloadUrl = $index === 0
+                            ? route('admin.teknisi.dokumen', ['id' => $teknisi->id, 'download' => 1])
+                            : route('admin.teknisi.dokumen', ['id' => $teknisi->id, 'index' => $index, 'download' => 1]);
                     @endphp
                     <div class="rounded-2xl border border-[#EAE7E1] bg-white p-4 mb-4 last:mb-0">
                         <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
@@ -432,7 +444,7 @@
                             <div class="flex items-center gap-2 shrink-0">
                                 <button
                                     type="button"
-                                    data-lightbox-src="{{ asset($docPath) }}"
+                                    data-lightbox-src="{{ $docUrl }}"
                                     data-lightbox-caption="{{ $judulDokumen }} — {{ $teknisi->nama }}"
                                     class="ac-btn-mist min-h-[34px] px-3 text-xs"
                                 >
@@ -442,11 +454,19 @@
                                     <span>Perbesar</span>
                                 </button>
                                 <a
-                                    href="{{ asset($docPath) }}"
-                                    download
+                                    href="{{ $docUrl }}"
+                                    target="_blank"
+                                    rel="noopener"
+                                    class="ac-btn-mist min-h-[34px] px-3 text-xs"
+                                >
+                                    <span>Lihat Full</span>
+                                </a>
+                                <a
+                                    href="{{ $docDownloadUrl }}"
+                                    download="{{ basename($docPath) }}"
                                     class="ac-btn-secondary min-h-[34px] px-3 text-xs"
                                 >
-                                    Unduh
+                                    Download
                                 </a>
                             </div>
                         </div>
@@ -454,9 +474,9 @@
                         <!-- Bingkai Foto Dokumen (Klik untuk Perbesar) -->
                         <div class="relative rounded-xl overflow-hidden bg-[#F8F7F4] border border-[#EAE7E1] min-h-[13rem] flex items-center justify-center p-3">
                             <img
-                                src="{{ asset($docPath) }}"
+                                src="{{ $docUrl }}"
                                 alt="{{ $judulDokumen }} — {{ $teknisi->nama }}"
-                                data-lightbox-src="{{ asset($docPath) }}"
+                                data-lightbox-src="{{ $docUrl }}"
                                 data-lightbox-caption="{{ $judulDokumen }} — {{ $teknisi->nama }}"
                                 class="w-auto max-w-full max-h-72 object-contain rounded-lg cursor-zoom-in transition hover:opacity-95"
                                 onerror="this.style.display='none'; this.nextElementSibling.classList.remove('hidden'); this.nextElementSibling.classList.add('flex');"

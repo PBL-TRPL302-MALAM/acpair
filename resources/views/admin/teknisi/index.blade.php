@@ -220,7 +220,7 @@
                             <th>Status Kerja</th>
                             <th>Verifikasi</th>
                             <th>Rating &amp; Selesai</th>
-                            <th>Akun Aktif</th>
+                            <th>Status Akun</th>
                             <th class="text-right">Aksi</th>
                         </tr>
                     </thead>
@@ -239,6 +239,8 @@
                                 $isPending = $teknisi->status_verifikasi === 'menunggu';
                                 $isApproved = $teknisi->status_verifikasi === 'disetujui';
                                 $isRejected = $teknisi->status_verifikasi === 'ditolak';
+                                $isNonaktif = $teknisi->status_ketersediaan === 'nonaktif';
+                                $isAccountActive = $isApproved && ! $isNonaktif;
                             @endphp
                             <tr class="{{ $isPending ? 'bg-[#FBF3EE]/45' : '' }}">
                                 <!-- Profil Teknisi -->
@@ -284,7 +286,11 @@
 
                                 <!-- Status Kerja (Text-only editorial dengan aksen garis tipis) -->
                                 <td class="whitespace-nowrap">
-                                    @if ($teknisi->pesanan_aktif > 0)
+                                    @if ($isNonaktif)
+                                        <x-admin.status-badge variant="text" tone="danger" sub="Dinonaktifkan admin">
+                                            Nonaktif
+                                        </x-admin.status-badge>
+                                    @elseif ($teknisi->pesanan_aktif > 0)
                                         <x-admin.status-badge
                                             variant="text"
                                             tone="mist"
@@ -340,32 +346,51 @@
 
                                 <!-- Toggle Status Akun (Dengan Konfirmasi Wajib!) -->
                                 <td class="whitespace-nowrap">
-                                    <form
-                                        method="POST"
-                                        action="{{ route('admin.teknisi.toggleAkun', $teknisi->id) }}"
-                                        class="inline"
-                                        data-confirm-title="{{ $isApproved ? 'Nonaktifkan akun ' . $teknisi->nama . '?' : 'Aktifkan akun ' . $teknisi->nama . '?' }}"
-                                        data-confirm-message="{{ $isApproved ? 'Teknisi ini tidak akan bisa menerima pesanan baru sampai diaktifkan kembali.' : 'Akun teknisi akan langsung berstatus disetujui dan dapat menerima pesanan dari pelanggan.' }}"
-                                        data-confirm-note="{{ $isApproved ? 'Status kerja teknisi otomatis diubah menjadi Offline dan dicatat di riwayat sistem.' : 'Pastikan dokumen identitas teknisi sudah diperiksa terlebih dahulu.' }}"
-                                        data-confirm-button="{{ $isApproved ? 'Ya, Nonaktifkan' : 'Ya, Aktifkan' }}"
-                                        data-confirm-tone="{{ $isApproved ? 'danger' : 'primary' }}"
-                                    >
-                                        @csrf
-                                        <button
-                                            type="submit"
-                                            role="switch"
-                                            aria-checked="{{ $isApproved ? 'true' : 'false' }}"
-                                            title="{{ $isApproved ? 'Klik untuk menonaktifkan akun teknisi' : 'Klik untuk mengaktifkan akun teknisi' }}"
-                                            class="inline-flex items-center gap-2 py-1 px-1.5 -ml-1.5 rounded-lg hover:bg-[#F2F0EB] transition cursor-pointer"
+                                    @if ($isApproved)
+                                        <form
+                                            method="POST"
+                                            action="{{ route('admin.teknisi.toggleAkun', $teknisi->id) }}"
+                                            class="inline"
+                                            data-confirm-title="{{ $isAccountActive ? 'Nonaktifkan akun ' . $teknisi->nama . '?' : 'Aktifkan kembali akun ' . $teknisi->nama . '?' }}"
+                                            data-confirm-message="{{ $isAccountActive ? 'Teknisi ini tidak akan bisa mengubah status menjadi Online atau menerima pesanan baru sampai diaktifkan kembali.' : 'Status ketersediaan teknisi akan dikembalikan menjadi Offline dan teknisi dapat kembali Online untuk menerima pesanan.' }}"
+                                            data-confirm-note="{{ $isAccountActive ? 'Status ketersediaan diubah menjadi Nonaktif tanpa mengubah status verifikasi teknisi.' : 'Status verifikasi teknisi tetap dipertahankan dan perubahan dicatat di riwayat sistem.' }}"
+                                            data-confirm-button="{{ $isAccountActive ? 'Ya, Nonaktifkan' : 'Ya, Aktifkan' }}"
+                                            data-confirm-tone="{{ $isAccountActive ? 'danger' : 'primary' }}"
                                         >
-                                            <span class="w-10 h-5 rounded-full flex items-center px-0.5 transition-colors {{ $isApproved ? 'bg-[#38BDF8] justify-end' : 'bg-[#CBD5E1] justify-start' }}">
+                                            @csrf
+                                            <button
+                                                type="submit"
+                                                role="switch"
+                                                aria-checked="{{ $isAccountActive ? 'true' : 'false' }}"
+                                                title="{{ $isAccountActive ? 'Klik untuk menonaktifkan akun teknisi' : 'Klik untuk mengaktifkan kembali akun teknisi' }}"
+                                                class="inline-flex items-center gap-2 py-1 px-1.5 -ml-1.5 rounded-lg hover:bg-[#F2F0EB] transition cursor-pointer"
+                                            >
+                                                <span class="w-10 h-5 rounded-full flex items-center px-0.5 transition-colors {{ $isAccountActive ? 'bg-[#38BDF8] justify-end' : 'bg-[#CBD5E1] justify-start' }}">
+                                                    <span class="w-4 h-4 rounded-full bg-white shadow-sm"></span>
+                                                </span>
+                                                <span class="text-xs font-semibold {{ $isAccountActive ? 'text-[#2B2D42]' : 'text-[#6E7385]' }}">
+                                                    {{ $isAccountActive ? 'Aktif' : 'Nonaktif' }}
+                                                </span>
+                                            </button>
+                                        </form>
+                                    @else
+                                        <button
+                                            type="button"
+                                            role="switch"
+                                            disabled
+                                            aria-checked="false"
+                                            aria-disabled="true"
+                                            title="{{ $isPending ? 'Akun belum diverifikasi — setujui verifikasi terlebih dahulu untuk mengaktifkan akun' : 'Verifikasi akun ditolak — setujui verifikasi terlebih dahulu untuk mengaktifkan akun' }}"
+                                            class="inline-flex items-center gap-2 py-1 px-1.5 -ml-1.5 rounded-lg opacity-60 cursor-not-allowed select-none"
+                                        >
+                                            <span class="w-10 h-5 rounded-full flex items-center px-0.5 bg-[#CBD5E1] justify-start">
                                                 <span class="w-4 h-4 rounded-full bg-white shadow-sm"></span>
                                             </span>
-                                            <span class="text-xs font-semibold {{ $isApproved ? 'text-[#2B2D42]' : 'text-[#6E7385]' }}">
-                                                {{ $isApproved ? 'Aktif' : 'Nonaktif' }}
+                                            <span class="text-xs font-semibold text-[#6E7385]">
+                                                Nonaktif
                                             </span>
                                         </button>
-                                    </form>
+                                    @endif
                                 </td>
 
                                 <!-- Aksi -->

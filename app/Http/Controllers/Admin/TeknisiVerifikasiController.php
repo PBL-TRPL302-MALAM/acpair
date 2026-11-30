@@ -6,7 +6,9 @@ use App\Http\Controllers\Controller;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class TeknisiVerifikasiController extends Controller
 {
@@ -62,6 +64,7 @@ class TeknisiVerifikasiController extends Controller
             'total' => $allTeknisi->count(),
             'online' => $allTeknisi->where('status_ketersediaan', 'online')->count(),
             'offline' => $allTeknisi->where('status_ketersediaan', 'offline')->count(),
+            'nonaktif' => $allTeknisi->where('status_ketersediaan', 'nonaktif')->count(),
             'menunggu' => $allTeknisi->where('status_verifikasi', 'menunggu')->count(),
             'disetujui' => $allTeknisi->where('status_verifikasi', 'disetujui')->count(),
             'ditolak' => $allTeknisi->where('status_verifikasi', 'ditolak')->count(),
@@ -89,6 +92,8 @@ class TeknisiVerifikasiController extends Controller
             $query->where('status_ketersediaan', 'online');
         } elseif ($filter === 'offline') {
             $query->where('status_ketersediaan', 'offline');
+        } elseif ($filter === 'nonaktif') {
+            $query->where('status_ketersediaan', 'nonaktif');
         } elseif ($filter === 'menunggu') {
             $query->where('status_verifikasi', 'menunggu');
         }
@@ -204,71 +209,7 @@ class TeknisiVerifikasiController extends Controller
             ->limit(8)
             ->get();
 
-        $dokumenList = [];
-        if (!empty($teknisi->dokumen_verifikasi)) {
-            $rawPrimary = trim((string) $teknisi->dokumen_verifikasi);
-            if (str_starts_with($rawPrimary, '[')) {
-                $decoded = json_decode($rawPrimary, true);
-                if (is_array($decoded)) {
-                    foreach ($decoded as $item) {
-                        if (is_string($item) && trim($item) !== '') {
-                            $dokumenList[] = trim($item);
-                        }
-                    }
-                }
-            } elseif (str_contains($rawPrimary, '|')) {
-                foreach (explode('|', $rawPrimary) as $part) {
-                    if (trim($part) !== '') {
-                        $dokumenList[] = trim($part);
-                    }
-                }
-            } else {
-                $dokumenList[] = $rawPrimary;
-            }
-        }
-
-        $jsonDocFile = storage_path("app/dokumen_teknisi_{$id}.json");
-        if (file_exists($jsonDocFile)) {
-            $jsonContent = @json_decode((string) @file_get_contents($jsonDocFile), true);
-            if (is_array($jsonContent)) {
-                $candidates = [];
-                if (!empty($jsonContent['dokumen_verifikasi']) && is_string($jsonContent['dokumen_verifikasi'])) {
-                    $candidates[] = $jsonContent['dokumen_verifikasi'];
-                }
-                if (!empty($jsonContent['dokumen_pendukung']) && is_string($jsonContent['dokumen_pendukung'])) {
-                    $candidates[] = $jsonContent['dokumen_pendukung'];
-                }
-                if (!empty($jsonContent['dokumen_list']) && is_array($jsonContent['dokumen_list'])) {
-                    foreach ($jsonContent['dokumen_list'] as $d) {
-                        if (is_string($d)) {
-                            $candidates[] = $d;
-                        }
-                    }
-                }
-                foreach ($candidates as $cand) {
-                    $cand = trim($cand);
-                    if ($cand !== '' && !in_array($cand, $dokumenList, true)) {
-                        $dokumenList[] = $cand;
-                    }
-                }
-            }
-        }
-
-        foreach ($riwayatLog as $logItem) {
-            $ket = (string) ($logItem->keterangan ?? '');
-            if (preg_match('/dokumen_verifikasi=([^;\s]+)/', $ket, $m1)) {
-                $doc1 = trim($m1[1]);
-                if ($doc1 !== '' && !in_array($doc1, $dokumenList, true)) {
-                    $dokumenList[] = $doc1;
-                }
-            }
-            if (preg_match('/dokumen_pendukung=([^;\s]+)/', $ket, $m2)) {
-                $doc2 = trim($m2[1]);
-                if ($doc2 !== '' && !in_array($doc2, $dokumenList, true)) {
-                    $dokumenList[] = $doc2;
-                }
-            }
-        }
+        $dokumenList = $this->resolveTeknisiDokumenList($id, $teknisi->dokumen_verifikasi ?? null, $riwayatLog);
 
         $verifikasiTerakhir = DB::table('activity_log')
             ->where(function ($q) use ($id): void {
@@ -278,8 +219,6 @@ class TeknisiVerifikasiController extends Controller
             ->whereIn('aksi', [
                 'verifikasi_teknisi_disetujui',
                 'verifikasi_teknisi_ditolak',
-                'aktifkan_akun_teknisi',
-                'nonaktifkan_akun_teknisi',
             ])
             ->orderByDesc('id')
             ->first();
@@ -301,6 +240,222 @@ class TeknisiVerifikasiController extends Controller
             'verifikasiTerakhir' => $verifikasiTerakhir,
             'catatanVerifikasiTerakhir' => $catatanVerifikasiTerakhir,
         ]);
+    }
+
+    /**
+     * Melayani file dokumen verifikasi teknisi dari storage/app/private.
+     */
+    public function dokumen(Request $request, int $id, ?int $index = null): BinaryFileResponse
+    {
+        $teknisi = DB::table('teknisi')
+            ->select('id', 'nama', 'dokumen_verifikasi')
+            ->where('id', $id)
+            ->first();
+
+        if (! $teknisi) {
+            abort(404, 'Teknisi tidak ditemukan.');
+        }
+
+        $riwayatLog = DB::table('activity_log')
+            ->where(function ($q) use ($id): void {
+                $q->where(function ($sub) use ($id): void {
+                    $sub->where('aktor_tipe', 'teknisi')->where('aktor_id', $id);
+                })->orWhere('keterangan', 'like', "%teknisi#{$id}%");
+            })
+            ->orderByDesc('id')
+            ->limit(8)
+            ->get();
+
+        $dokumenList = $this->resolveTeknisiDokumenList($id, $teknisi->dokumen_verifikasi ?? null, $riwayatLog);
+
+        $requestedIndex = $index !== null ? $index : (int) $request->query('index', 0);
+        $rawDocPath = null;
+
+        if ($request->filled('path')) {
+            $reqPath = trim((string) $request->query('path'));
+            foreach ($dokumenList as $candidate) {
+                if ($candidate === $reqPath || basename($candidate) === basename($reqPath)) {
+                    $rawDocPath = $candidate;
+                    break;
+                }
+            }
+        }
+
+        if ($rawDocPath === null) {
+            $rawDocPath = $dokumenList[$requestedIndex]
+                ?? ($dokumenList[0] ?? ($teknisi->dokumen_verifikasi ?? null));
+        }
+
+        if (empty($rawDocPath)) {
+            abort(404, 'Dokumen verifikasi teknisi belum tersedia.');
+        }
+
+        $relativePath = self::normalizePrivateVerifikasiPath((string) $rawDocPath);
+        if (str_contains($relativePath, '..')) {
+            abort(403, 'Path dokumen tidak valid.');
+        }
+
+        $privateBaseDir = storage_path('app/private');
+        $verifikasiDir = $privateBaseDir . DIRECTORY_SEPARATOR . 'verifikasi';
+        if (! is_dir($verifikasiDir)) {
+            @mkdir($verifikasiDir, 0755, true);
+        }
+
+        $candidatePath = $privateBaseDir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relativePath);
+
+        // Jika file lama masih berada di lokasi lama, salin ke storage/app/private/verifikasi
+        if (! is_file($candidatePath)) {
+            $legacyCandidates = [
+                storage_path('app/' . $relativePath),
+                public_path($rawDocPath),
+                public_path('uploads/verifikasi/' . basename($relativePath)),
+                public_path('upload/verifikasi/' . basename($relativePath)),
+            ];
+            foreach ($legacyCandidates as $legacyFile) {
+                if (is_file($legacyFile)) {
+                    $parentDir = dirname($candidatePath);
+                    if (! is_dir($parentDir)) {
+                        @mkdir($parentDir, 0755, true);
+                    }
+                    @copy($legacyFile, $candidatePath);
+                    break;
+                }
+            }
+        }
+
+        $privateRoot = realpath($privateBaseDir);
+        $realFilePath = realpath($candidatePath);
+
+        if ($privateRoot === false || $realFilePath === false || ! is_file($realFilePath)) {
+            abort(404, 'File dokumen verifikasi tidak ditemukan di storage/app/private.');
+        }
+
+        $normalizedRoot = rtrim(str_replace('\\', '/', $privateRoot), '/') . '/';
+        $normalizedFile = str_replace('\\', '/', $realFilePath);
+
+        if (! str_starts_with($normalizedFile, $normalizedRoot)) {
+            abort(403, 'Akses ditolak: File berada di luar storage/app/private.');
+        }
+
+        if ($request->boolean('download')) {
+            return response()->download($realFilePath, basename($realFilePath));
+        }
+
+        return response()->file($realFilePath);
+    }
+
+    /**
+     * Normalisasi path dokumen agar relatif terhadap storage/app/private (misal: verifikasi/nama_file.jpg).
+     */
+    public static function normalizePrivateVerifikasiPath(string $rawPath): string
+    {
+        $clean = ltrim(str_replace('\\', '/', trim($rawPath)), '/');
+
+        $prefixes = [
+            'storage/app/private/',
+            'app/private/',
+            'private/',
+            'public/uploads/',
+            'public/upload/',
+            'uploads/',
+            'upload/',
+            'storage/',
+        ];
+
+        foreach ($prefixes as $prefix) {
+            if (str_starts_with($clean, $prefix)) {
+                $clean = substr($clean, strlen($prefix));
+                break;
+            }
+        }
+
+        if (! str_contains($clean, '/')) {
+            $clean = 'verifikasi/' . $clean;
+        }
+
+        return $clean;
+    }
+
+    /**
+     * Mengumpulkan daftar path dokumen teknisi dari kolom DB, JSON pendamping, dan activity_log.
+     *
+     * @param iterable<int, object> $riwayatLog
+     * @return array<int, string>
+     */
+    private function resolveTeknisiDokumenList(int $id, ?string $rawPrimaryCol, iterable $riwayatLog = []): array
+    {
+        $dokumenList = [];
+        $seenBasenames = [];
+
+        $addCandidate = static function (string $path) use (&$dokumenList, &$seenBasenames): void {
+            $trimmed = trim($path);
+            if ($trimmed === '') {
+                return;
+            }
+            $normalized = self::normalizePrivateVerifikasiPath($trimmed);
+            $base = basename($normalized);
+            if (! in_array($normalized, $dokumenList, true) && ! isset($seenBasenames[$base])) {
+                $dokumenList[] = $normalized;
+                $seenBasenames[$base] = true;
+            }
+        };
+
+        if (! empty($rawPrimaryCol)) {
+            $rawPrimary = trim($rawPrimaryCol);
+            if (str_starts_with($rawPrimary, '[')) {
+                $decoded = json_decode($rawPrimary, true);
+                if (is_array($decoded)) {
+                    foreach ($decoded as $item) {
+                        if (is_string($item)) {
+                            $addCandidate($item);
+                        }
+                    }
+                }
+            } elseif (str_contains($rawPrimary, '|')) {
+                foreach (explode('|', $rawPrimary) as $part) {
+                    $addCandidate($part);
+                }
+            } else {
+                $addCandidate($rawPrimary);
+            }
+        }
+
+        $jsonCandidates = [
+            storage_path("app/private/dokumen_teknisi_{$id}.json"),
+            storage_path("app/dokumen_teknisi_{$id}.json"),
+        ];
+        foreach ($jsonCandidates as $jsonDocFile) {
+            if (file_exists($jsonDocFile)) {
+                $jsonContent = @json_decode((string) @file_get_contents($jsonDocFile), true);
+                if (is_array($jsonContent)) {
+                    if (! empty($jsonContent['dokumen_verifikasi']) && is_string($jsonContent['dokumen_verifikasi'])) {
+                        $addCandidate($jsonContent['dokumen_verifikasi']);
+                    }
+                    if (! empty($jsonContent['dokumen_pendukung']) && is_string($jsonContent['dokumen_pendukung'])) {
+                        $addCandidate($jsonContent['dokumen_pendukung']);
+                    }
+                    if (! empty($jsonContent['dokumen_list']) && is_array($jsonContent['dokumen_list'])) {
+                        foreach ($jsonContent['dokumen_list'] as $d) {
+                            if (is_string($d)) {
+                                $addCandidate($d);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        foreach ($riwayatLog as $logItem) {
+            $ket = (string) ($logItem->keterangan ?? '');
+            if (preg_match('/dokumen_verifikasi=([^;\s]+)/', $ket, $m1)) {
+                $addCandidate($m1[1]);
+            }
+            if (preg_match('/dokumen_pendukung=([^;\s]+)/', $ket, $m2)) {
+                $addCandidate($m2[1]);
+            }
+        }
+
+        return $dokumenList;
     }
 
     public function verifikasi(Request $request, int $id): RedirectResponse
@@ -387,30 +542,46 @@ class TeknisiVerifikasiController extends Controller
                 ->with('error', "Teknisi dengan ID #{$id} tidak ditemukan.");
         }
 
-        $willActivate = $teknisi->status_verifikasi !== 'disetujui';
-        $statusBaru = $willActivate ? 'disetujui' : 'ditolak';
+        if ($teknisi->status_verifikasi !== 'disetujui') {
+            return redirect()
+                ->route('admin.teknisi.index')
+                ->with('error', "Status akun teknisi {$teknisi->nama} belum dapat diubah karena belum disetujui pada tahap verifikasi.");
+        }
+
+        $statusKetersediaanLama = (string) ($teknisi->status_ketersediaan ?? 'offline');
+        $willActivate = $statusKetersediaanLama === 'nonaktif';
+        $statusKetersediaanBaru = $willActivate ? 'offline' : 'nonaktif';
         $adminId = (int) $request->session()->get('admin_id', 1);
 
-        DB::transaction(function () use ($id, $teknisi, $willActivate, $statusBaru, $adminId): void {
-            $updateData = ['status_verifikasi' => $statusBaru];
-            if (! $willActivate) {
-                $updateData['status_ketersediaan'] = 'offline';
-            }
-
+        DB::transaction(function () use ($id, $teknisi, $willActivate, $statusKetersediaanLama, $statusKetersediaanBaru, $adminId): void {
+            // Hanya perbarui status_ketersediaan ('nonaktif' <-> 'offline'), pertahankan status_verifikasi
             DB::table('teknisi')
                 ->where('id', $id)
-                ->update($updateData);
+                ->update([
+                    'status_ketersediaan' => $statusKetersediaanBaru,
+                ]);
+
+            $aksi = $willActivate ? 'aktifkan_akun_teknisi' : 'nonaktifkan_akun_teknisi';
+            $ketStatus = $willActivate
+                ? "diaktifkan kembali (status_ketersediaan: {$statusKetersediaanLama} -> {$statusKetersediaanBaru}, status_verifikasi tetap {$teknisi->status_verifikasi})"
+                : "dinonaktifkan (status_ketersediaan: {$statusKetersediaanLama} -> {$statusKetersediaanBaru}, status_verifikasi tetap {$teknisi->status_verifikasi})";
 
             DB::table('activity_log')->insert([
                 'aktor_tipe' => 'admin',
                 'aktor_id' => $adminId,
-                'aksi' => $willActivate ? 'aktifkan_akun_teknisi' : 'nonaktifkan_akun_teknisi',
-                'keterangan' => "objek=teknisi#{$id}; hasil=berhasil; ket=Akun teknisi {$teknisi->nama} ({$teknisi->no_telepon}) " . ($willActivate ? 'diaktifkan' : 'dinonaktifkan'),
+                'aksi' => $aksi,
+                'keterangan' => "objek=teknisi#{$id}; hasil=berhasil; ket=Akun teknisi {$teknisi->nama} ({$teknisi->no_telepon}) {$ketStatus}",
                 'created_at' => now(),
             ]);
         });
 
-        $label = $willActivate ? 'diaktifkan' : 'dinonaktifkan';
+        $label = $willActivate ? 'diaktifkan kembali (Offline)' : 'dinonaktifkan (Nonaktif)';
+
+        if ($request->input('redirect_to') === 'show') {
+            return redirect()
+                ->route('admin.teknisi.show', $id)
+                ->with('success', "Akun teknisi {$teknisi->nama} berhasil {$label}.");
+        }
 
         return redirect()
             ->route('admin.teknisi.index')

@@ -180,13 +180,13 @@ class AuthController extends Controller
     }
 
     /**
-     * Memindahkan file dokumen_verifikasi & dokumen_pendukung ke public/uploads/verifikasi.
+     * Memindahkan file dokumen_verifikasi & dokumen_pendukung ke storage/app/private/verifikasi.
      *
      * @return array{primary: ?string, secondary: ?string}
      */
     public static function storeUploadedTeknisiDocuments(Request $request): array
     {
-        $targetDir = public_path('uploads/verifikasi');
+        $targetDir = storage_path('app/private/verifikasi');
         if (! file_exists($targetDir)) {
             mkdir($targetDir, 0755, true);
         }
@@ -197,7 +197,7 @@ class AuthController extends Controller
             if ($file->isValid()) {
                 $filename = time() . '_1_' . $file->getClientOriginalName();
                 $file->move($targetDir, $filename);
-                $dokumenPath = 'uploads/verifikasi/' . $filename;
+                $dokumenPath = 'verifikasi/' . $filename;
             }
         }
 
@@ -207,7 +207,7 @@ class AuthController extends Controller
             if ($file2->isValid()) {
                 $filename2 = time() . '_2_' . $file2->getClientOriginalName();
                 $file2->move($targetDir, $filename2);
-                $dokumenPendukungPath = 'uploads/verifikasi/' . $filename2;
+                $dokumenPendukungPath = 'verifikasi/' . $filename2;
             }
         }
 
@@ -231,26 +231,32 @@ class AuthController extends Controller
     }
 
     /**
-     * Menyimpan / memperbarui berkas JSON pendamping storage/app/dokumen_teknisi_{id}.json.
+     * Menyimpan / memperbarui berkas JSON pendamping storage/app/private/dokumen_teknisi_{id}.json.
      *
      * @return array<int, string>
      */
     public static function syncTeknisiDocumentJson(int $teknisiId, ?string $primary, ?string $secondary): array
     {
-        $jsonPath = storage_path("app/dokumen_teknisi_{$teknisiId}.json");
-        $existingData = file_exists($jsonPath)
-            ? json_decode((string) @file_get_contents($jsonPath), true)
-            : null;
+        $privateDir = storage_path('app/private');
+        if (! file_exists($privateDir)) {
+            mkdir($privateDir, 0755, true);
+        }
+
+        $jsonPath = storage_path("app/private/dokumen_teknisi_{$teknisiId}.json");
+        $legacyJsonPath = storage_path("app/dokumen_teknisi_{$teknisiId}.json");
+
+        $existingData = null;
+        if (file_exists($jsonPath)) {
+            $existingData = json_decode((string) @file_get_contents($jsonPath), true);
+        } elseif (file_exists($legacyJsonPath)) {
+            $existingData = json_decode((string) @file_get_contents($legacyJsonPath), true);
+        }
 
         $resolvedPrimary = $primary ?? (is_array($existingData) ? ($existingData['dokumen_verifikasi'] ?? null) : null);
         $resolvedSecondary = $secondary ?? (is_array($existingData) ? ($existingData['dokumen_pendukung'] ?? null) : null);
         $dokumenList = array_values(array_filter([$resolvedPrimary, $resolvedSecondary]));
 
         if (! empty($dokumenList)) {
-            $storageAppDir = storage_path('app');
-            if (! file_exists($storageAppDir)) {
-                mkdir($storageAppDir, 0755, true);
-            }
             @file_put_contents(
                 $jsonPath,
                 json_encode([

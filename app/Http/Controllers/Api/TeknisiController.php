@@ -86,6 +86,65 @@ class TeknisiController extends Controller
         ]);
     }
 
+    public function uploadDokumen(Request $request, int $id): JsonResponse
+    {
+        $request->validate([
+            'dokumen_verifikasi' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:5120'],
+            'dokumen_pendukung' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:5120'],
+        ]);
+
+        $teknisi = DB::table('teknisi')
+            ->where('id', $id)
+            ->first();
+
+        if (! $teknisi) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Teknisi tidak ditemukan',
+            ], 404);
+        }
+
+        $uploaded = AuthController::storeUploadedTeknisiDocuments($request);
+        $primaryDokumen = $uploaded['primary'];
+        $secondaryDokumen = $uploaded['secondary'];
+
+        if (! $primaryDokumen && ! $secondaryDokumen) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Tidak ada file dokumen yang diunggah.',
+            ], 422);
+        }
+
+        $finalPrimary = $primaryDokumen ?? $teknisi->dokumen_verifikasi;
+
+        DB::transaction(function () use ($id, $teknisi, $finalPrimary, $primaryDokumen, $secondaryDokumen): void {
+            DB::table('teknisi')
+                ->where('id', $id)
+                ->update([
+                    'dokumen_verifikasi' => $finalPrimary,
+                ]);
+
+            $ketExtra = AuthController::buildDocumentLogSuffix($primaryDokumen, $secondaryDokumen);
+
+            DB::table('activity_log')->insert([
+                'aktor_tipe' => 'teknisi',
+                'aktor_id' => $id,
+                'aksi' => 'upload_dokumen_teknisi',
+                'keterangan' => "objek=teknisi#{$id}; hasil=berhasil; ket=Unggah dokumen verifikasi teknisi ({$teknisi->no_telepon}){$ketExtra}",
+                'created_at' => now(),
+            ]);
+        });
+
+        $dokumenList = AuthController::syncTeknisiDocumentJson($id, $finalPrimary, $secondaryDokumen);
+        $updated = AuthController::fetchTeknisiProfile($id, $secondaryDokumen, $dokumenList);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Dokumen verifikasi teknisi berhasil disimpan.',
+            'data' => $updated,
+        ]);
+    }
+
     public function status(int $id): JsonResponse
     {
         $teknisi = DB::table('teknisi')
@@ -194,9 +253,11 @@ class TeknisiController extends Controller
             ], 404);
         }
 
-        $jumlahPesananMasuk = DB::table('orders')
-            ->where('status', 'menunggu_teknisi')
-            ->count();
+        $jumlahPesananMasuk = $teknisi->status_ketersediaan === 'nonaktif'
+            ? 0
+            : DB::table('orders')
+                ->where('status', 'menunggu_teknisi')
+                ->count();
 
         $jumlahProses = DB::table('orders')
             ->where('teknisi_id', $id)
@@ -285,16 +346,18 @@ class TeknisiController extends Controller
             return $order;
         };
 
-        $pesananTersedia = DB::table('orders')
-            ->leftJoin('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
-            ->leftJoin('layanan', 'orders.layanan_id', '=', 'layanan.id')
-            ->leftJoin('unit_ac', 'orders.unit_ac_id', '=', 'unit_ac.id')
-            ->leftJoin('rating_ulasan', 'rating_ulasan.order_id', '=', 'orders.id')
-            ->select($orderColumns)
-            ->where('orders.status', 'menunggu_teknisi')
-            ->orderByDesc('orders.id')
-            ->get()
-            ->map($formatOrder);
+        $pesananTersedia = $teknisi->status_ketersediaan === 'nonaktif'
+            ? collect()
+            : DB::table('orders')
+                ->leftJoin('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
+                ->leftJoin('layanan', 'orders.layanan_id', '=', 'layanan.id')
+                ->leftJoin('unit_ac', 'orders.unit_ac_id', '=', 'unit_ac.id')
+                ->leftJoin('rating_ulasan', 'rating_ulasan.order_id', '=', 'orders.id')
+                ->select($orderColumns)
+                ->where('orders.status', 'menunggu_teknisi')
+                ->orderByDesc('orders.id')
+                ->get()
+                ->map($formatOrder);
 
         $pesananAktif = DB::table('orders')
             ->leftJoin('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
@@ -552,7 +615,7 @@ class TeknisiController extends Controller
     public function updateStatus(Request $request, int $id): JsonResponse
     {
         $validated = $request->validate([
-            'status_ketersediaan' => ['required', 'in:online,offline'],
+            'status_ketersediaan' => ['required', 'in:online,offline,nonaktif'],
             'latitude' => ['nullable', 'numeric', 'between:-90,90'],
             'longitude' => ['nullable', 'numeric', 'between:-180,180'],
         ]);
@@ -580,6 +643,16 @@ class TeknisiController extends Controller
                 'success' => false,
                 'message' => 'Teknisi tidak ditemukan',
             ], 404);
+        }
+
+        if ($teknisi->status_ketersediaan === 'nonaktif') {
+            return response()->json([
+                'success' => false,
+                'code' => 'ACCOUNT_DEACTIVATED',
+                'status_ketersediaan' => 'nonaktif',
+                'message' => 'Akun teknisi Anda sedang dinonaktifkan oleh Admin dan tidak dapat diubah menjadi Online.',
+                'data' => $teknisi,
+            ], 403);
         }
 
         $previousStatus = $teknisi->status_ketersediaan;
