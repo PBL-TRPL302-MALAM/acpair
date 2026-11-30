@@ -3,11 +3,13 @@
 use App\Http\Controllers\Admin\AdminAuthController;
 use App\Http\Controllers\Admin\AdminPortalController;
 use App\Http\Controllers\Admin\TeknisiVerifikasiController;
+use App\Http\Controllers\LandingController;
 use App\Http\Middleware\AdminAuthMiddleware;
 use Illuminate\Support\Facades\Route;
 
-// Arahkan halaman utama ke dashboard admin (akan diarahkan ke /admin/login jika belum login)
-Route::redirect('/', '/admin/dashboard');
+// Arahkan halaman utama ke landing page publik AcPair
+Route::redirect('/', '/acpair');
+Route::get('/acpair', [LandingController::class, 'index'])->name('landing');
 
 Route::prefix('admin')->name('admin.')->group(function (): void {
     // Rute Autentikasi Admin (Publik)
