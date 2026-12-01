@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Support\AuditLogger;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -30,6 +31,24 @@ class OrderController extends Controller
                 ->first();
 
             if ($teknisi && $teknisi->status_ketersediaan === 'nonaktif') {
+                AuditLogger::record(
+                    aktorTipe: 'teknisi',
+                    aktorId: (int) $teknisi->id,
+                    aksi: 'akses_pesanan_tersedia_ditolak',
+                    eventType: AuditLogger::EVENT_UNAUTHORIZED_ACTION,
+                    objectType: 'orders',
+                    objectId: null,
+                    result: AuditLogger::RESULT_DENIED,
+                    statusCode: 403,
+                    keterangan: "objek=orders; hasil=ditolak; ket=Akses daftar pesanan tersedia ditolak karena akun teknisi#{$teknisi->id} dinonaktifkan Admin",
+                    details: [
+                        'teknisi_id' => (int) $teknisi->id,
+                        'status_ketersediaan' => 'nonaktif',
+                        'code' => 'ACCOUNT_DEACTIVATED',
+                    ],
+                    request: $request
+                );
+
                 return response()->json([
                     'success' => false,
                     'code' => 'ACCOUNT_DEACTIVATED',
@@ -137,7 +156,8 @@ class OrderController extends Controller
             $biayaTambahanTotal,
             $biayaFinal,
             $jadwalFormatted,
-            $now
+            $now,
+            $request
         ): int {
             $insertedId = DB::table('orders')->insertGetId([
                 'pelanggan_id' => (int) $validated['pelanggan_id'],
@@ -156,13 +176,27 @@ class OrderController extends Controller
                 'created_at' => $now,
             ]);
 
-            DB::table('activity_log')->insert([
-                'aktor_tipe' => 'pelanggan',
-                'aktor_id' => (int) $validated['pelanggan_id'],
-                'aksi' => 'buat_pesanan',
-                'keterangan' => "objek=orders#{$insertedId}; hasil=berhasil; ket=Pesanan baru dibuat untuk layanan {$layanan->nama_layanan} (status: menunggu_teknisi)",
-                'created_at' => $now,
-            ]);
+            AuditLogger::record(
+                aktorTipe: 'pelanggan',
+                aktorId: (int) $validated['pelanggan_id'],
+                aksi: 'buat_pesanan',
+                eventType: AuditLogger::EVENT_DATA_INSERT,
+                objectType: 'orders',
+                objectId: $insertedId,
+                result: AuditLogger::RESULT_SUCCESS,
+                statusCode: 201,
+                keterangan: "objek=orders#{$insertedId}; hasil=berhasil; ket=Pesanan baru dibuat untuk layanan {$layanan->nama_layanan} (status: menunggu_teknisi)",
+                details: [
+                    'pelanggan_id' => (int) $validated['pelanggan_id'],
+                    'layanan_id' => (int) $validated['layanan_id'],
+                    'nama_layanan' => $layanan->nama_layanan,
+                    'unit_ac_id' => isset($validated['unit_ac_id']) ? (int) $validated['unit_ac_id'] : null,
+                    'biaya_utama' => $biayaUtama,
+                    'status' => 'menunggu_teknisi',
+                ],
+                request: $request,
+                createdAt: $now
+            );
 
             return $insertedId;
         });
@@ -258,6 +292,24 @@ class OrderController extends Controller
             ->first();
 
         if ($teknisi && $teknisi->status_ketersediaan === 'nonaktif') {
+            AuditLogger::record(
+                aktorTipe: 'teknisi',
+                aktorId: $teknisiId,
+                aksi: 'terima_pesanan_ditolak',
+                eventType: AuditLogger::EVENT_UNAUTHORIZED_ACTION,
+                objectType: 'orders',
+                objectId: $id,
+                result: AuditLogger::RESULT_DENIED,
+                statusCode: 403,
+                keterangan: "objek=orders#{$id}; hasil=ditolak; ket=Penerimaan pesanan oleh teknisi#{$teknisiId} ditolak karena akun dinonaktifkan Admin",
+                details: [
+                    'teknisi_id' => $teknisiId,
+                    'status_ketersediaan' => 'nonaktif',
+                    'code' => 'ACCOUNT_DEACTIVATED',
+                ],
+                request: $request
+            );
+
             return response()->json([
                 'success' => false,
                 'code' => 'ACCOUNT_DEACTIVATED',
@@ -266,7 +318,7 @@ class OrderController extends Controller
             ], 403);
         }
 
-        $result = DB::transaction(function () use ($id, $teknisiId): string {
+        $result = DB::transaction(function () use ($id, $teknisiId, $request): string {
             $order = DB::table('orders')
                 ->select('id', 'status', 'teknisi_id')
                 ->where('id', $id)
@@ -298,13 +350,23 @@ class OrderController extends Controller
                     'status' => 'diterima',
                 ]);
 
-            DB::table('activity_log')->insert([
-                'aktor_tipe' => 'teknisi',
-                'aktor_id' => $teknisiId,
-                'aksi' => 'terima_pesanan',
-                'keterangan' => "objek=orders#{$id}; hasil=berhasil; ket=Pesanan diterima oleh teknisi#{$teknisiId} (status: diterima)",
-                'created_at' => now(),
-            ]);
+            AuditLogger::record(
+                aktorTipe: 'teknisi',
+                aktorId: $teknisiId,
+                aksi: 'terima_pesanan',
+                eventType: AuditLogger::EVENT_DATA_UPDATE,
+                objectType: 'orders',
+                objectId: $id,
+                result: AuditLogger::RESULT_SUCCESS,
+                statusCode: 200,
+                keterangan: "objek=orders#{$id}; hasil=berhasil; ket=Pesanan diterima oleh teknisi#{$teknisiId} (status: diterima)",
+                details: [
+                    'teknisi_id' => $teknisiId,
+                    'status_from' => 'menunggu_teknisi',
+                    'status_to' => 'diterima',
+                ],
+                request: $request
+            );
 
             return 'ok';
         });
@@ -348,7 +410,7 @@ class OrderController extends Controller
         $hasCoords = isset($validated['latitude'], $validated['longitude']);
         $now = now();
 
-        $found = DB::transaction(function () use ($id, $validated, $hasCoords, $now): bool {
+        $found = DB::transaction(function () use ($id, $validated, $hasCoords, $now, $request): bool {
             $order = DB::table('orders')
                 ->select('id', 'pelanggan_id', 'teknisi_id', 'status')
                 ->where('id', $id)
@@ -379,13 +441,24 @@ class OrderController extends Controller
             $aktorTipe = $order->teknisi_id !== null ? 'teknisi' : 'pelanggan';
             $aktorId = $order->teknisi_id ?? $order->pelanggan_id;
 
-            DB::table('activity_log')->insert([
-                'aktor_tipe' => $aktorTipe,
-                'aktor_id' => $aktorId,
-                'aksi' => 'update_status_pesanan',
-                'keterangan' => "objek=orders#{$id}; hasil=berhasil; ket=Status pesanan diubah dari {$previousStatus} menjadi {$validated['status']}",
-                'created_at' => $now,
-            ]);
+            AuditLogger::record(
+                aktorTipe: $aktorTipe,
+                aktorId: $aktorId !== null ? (int) $aktorId : null,
+                aksi: 'update_status_pesanan',
+                eventType: AuditLogger::EVENT_DATA_UPDATE,
+                objectType: 'orders',
+                objectId: $id,
+                result: AuditLogger::RESULT_SUCCESS,
+                statusCode: 200,
+                keterangan: "objek=orders#{$id}; hasil=berhasil; ket=Status pesanan diubah dari {$previousStatus} menjadi {$validated['status']}",
+                details: [
+                    'status_from' => $previousStatus,
+                    'status_to' => $validated['status'],
+                    'has_coords' => $hasCoords,
+                ],
+                request: $request,
+                createdAt: $now
+            );
 
             return true;
         });
@@ -422,7 +495,8 @@ class OrderController extends Controller
             $validated,
             $dikonfirmasiOleh,
             $transactionId,
-            $now
+            $now,
+            $request
         ): array {
             $order = DB::table('orders')
                 ->select(
@@ -484,13 +558,26 @@ class OrderController extends Controller
             $aktorTipe = $dikonfirmasiOleh !== null ? 'teknisi' : 'pelanggan';
             $aktorId = $dikonfirmasiOleh ?? $order->pelanggan_id;
 
-            DB::table('activity_log')->insert([
-                'aktor_tipe' => $aktorTipe,
-                'aktor_id' => $aktorId,
-                'aksi' => 'pembayaran_pesanan',
-                'keterangan' => "objek=pembayaran#{$insertedId}; hasil=berhasil; ket=Pembayaran orders#{$id} sebesar {$biayaFinal} dengan metode {$validated['metode']} ({$transactionId}, status: settlement)",
-                'created_at' => $now,
-            ]);
+            AuditLogger::record(
+                aktorTipe: $aktorTipe,
+                aktorId: $aktorId !== null ? (int) $aktorId : null,
+                aksi: 'pembayaran_pesanan',
+                eventType: AuditLogger::EVENT_DATA_INSERT,
+                objectType: 'pembayaran',
+                objectId: $insertedId,
+                result: AuditLogger::RESULT_SUCCESS,
+                statusCode: 200,
+                keterangan: "objek=pembayaran#{$insertedId}; hasil=berhasil; ket=Pembayaran orders#{$id} sebesar {$biayaFinal} dengan metode {$validated['metode']} ({$transactionId}, status: settlement)",
+                details: [
+                    'order_id' => $id,
+                    'jumlah' => $biayaFinal,
+                    'metode' => $validated['metode'],
+                    'transaction_id' => $transactionId,
+                    'status' => 'settlement',
+                ],
+                request: $request,
+                createdAt: $now
+            );
 
             return [
                 'status' => 'created',
@@ -594,7 +681,8 @@ class OrderController extends Controller
             $teknisiId,
             $skor,
             $validated,
-            $now
+            $now,
+            $request
         ): array {
             $insertedId = DB::table('rating_ulasan')->insertGetId([
                 'order_id' => $id,
@@ -616,13 +704,25 @@ class OrderController extends Controller
                     'rating_rata' => $ratingRata,
                 ]);
 
-            DB::table('activity_log')->insert([
-                'aktor_tipe' => 'pelanggan',
-                'aktor_id' => $pelangganId,
-                'aksi' => 'beri_rating_ulasan',
-                'keterangan' => "objek=rating_ulasan#{$insertedId}; hasil=berhasil; ket=Rating {$skor}/5 diberikan untuk teknisi#{$teknisiId} pada orders#{$id} (rating_rata: {$ratingRata})",
-                'created_at' => $now,
-            ]);
+            AuditLogger::record(
+                aktorTipe: 'pelanggan',
+                aktorId: $pelangganId,
+                aksi: 'beri_rating_ulasan',
+                eventType: AuditLogger::EVENT_DATA_INSERT,
+                objectType: 'rating_ulasan',
+                objectId: $insertedId,
+                result: AuditLogger::RESULT_SUCCESS,
+                statusCode: 201,
+                keterangan: "objek=rating_ulasan#{$insertedId}; hasil=berhasil; ket=Rating {$skor}/5 diberikan untuk teknisi#{$teknisiId} pada orders#{$id} (rating_rata: {$ratingRata})",
+                details: [
+                    'order_id' => $id,
+                    'teknisi_id' => $teknisiId,
+                    'skor' => $skor,
+                    'rating_rata' => $ratingRata,
+                ],
+                request: $request,
+                createdAt: $now
+            );
 
             return [
                 'rating_id' => $insertedId,

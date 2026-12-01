@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Support\AuditLogger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -36,6 +37,23 @@ class AdminAuthController extends Controller
             ->first();
 
         if (! $admin || ! Hash::check($validated['password'], $admin->password_hash)) {
+            AuditLogger::record(
+                aktorTipe: $admin ? 'admin' : 'guest',
+                aktorId: $admin ? (int) $admin->id : null,
+                aksi: 'login_admin_gagal',
+                eventType: AuditLogger::EVENT_LOGIN_FAILED,
+                objectType: 'admin',
+                objectId: $admin ? (int) $admin->id : null,
+                result: AuditLogger::RESULT_FAILED,
+                statusCode: 401,
+                keterangan: "objek=admin; hasil=gagal; ket=Percobaan login admin gagal untuk username {$validated['username']}",
+                details: [
+                    'username' => $validated['username'],
+                    'reason' => $admin ? 'invalid_password' : 'username_not_found',
+                ],
+                request: $request
+            );
+
             return back()
                 ->withInput($request->only('username'))
                 ->withErrors([
@@ -50,13 +68,22 @@ class AdminAuthController extends Controller
             'admin_username' => $admin->username,
         ]);
 
-        DB::table('activity_log')->insert([
-            'aktor_tipe' => 'admin',
-            'aktor_id' => $admin->id,
-            'aksi' => 'login_admin',
-            'keterangan' => "objek=admin#{$admin->id}; hasil=berhasil; ket=Admin {$admin->nama} ({$admin->username}) berhasil login ke portal Web Admin",
-            'created_at' => now(),
-        ]);
+        AuditLogger::record(
+            aktorTipe: 'admin',
+            aktorId: (int) $admin->id,
+            aksi: 'login_admin',
+            eventType: AuditLogger::EVENT_LOGIN_SUCCESS,
+            objectType: 'admin',
+            objectId: (int) $admin->id,
+            result: AuditLogger::RESULT_SUCCESS,
+            statusCode: 200,
+            keterangan: "objek=admin#{$admin->id}; hasil=berhasil; ket=Admin {$admin->nama} ({$admin->username}) berhasil login ke portal Web Admin",
+            details: [
+                'username' => $admin->username,
+                'nama' => $admin->nama,
+            ],
+            request: $request
+        );
 
         return redirect()
             ->route('admin.dashboard')
@@ -67,15 +94,25 @@ class AdminAuthController extends Controller
     {
         $adminId = $request->session()->get('admin_id');
         $adminNama = $request->session()->get('admin_nama', 'Admin');
+        $adminUsername = $request->session()->get('admin_username');
 
         if ($adminId) {
-            DB::table('activity_log')->insert([
-                'aktor_tipe' => 'admin',
-                'aktor_id' => (int) $adminId,
-                'aksi' => 'logout_admin',
-                'keterangan' => "objek=admin#{$adminId}; hasil=berhasil; ket=Admin {$adminNama} keluar dari portal Web Admin",
-                'created_at' => now(),
-            ]);
+            AuditLogger::record(
+                aktorTipe: 'admin',
+                aktorId: (int) $adminId,
+                aksi: 'logout_admin',
+                eventType: AuditLogger::EVENT_LOGOUT,
+                objectType: 'admin',
+                objectId: (int) $adminId,
+                result: AuditLogger::RESULT_SUCCESS,
+                statusCode: 200,
+                keterangan: "objek=admin#{$adminId}; hasil=berhasil; ket=Admin {$adminNama} keluar dari portal Web Admin",
+                details: [
+                    'username' => $adminUsername,
+                    'nama' => $adminNama,
+                ],
+                request: $request
+            );
         }
 
         $request->session()->forget(['admin_id', 'admin_nama', 'admin_username']);

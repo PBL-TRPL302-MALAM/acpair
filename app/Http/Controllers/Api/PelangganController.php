@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Support\AuditLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -98,18 +99,26 @@ class PelangganController extends Controller
 
         $kolomDiubah = implode(', ', array_keys($updateData));
 
-        DB::transaction(function () use ($id, $updateData, $kolomDiubah): void {
+        DB::transaction(function () use ($id, $updateData, $kolomDiubah, $request): void {
             DB::table('pelanggan')
                 ->where('id', $id)
                 ->update($updateData);
 
-            DB::table('activity_log')->insert([
-                'aktor_tipe' => 'pelanggan',
-                'aktor_id' => $id,
-                'aksi' => 'update_profil_pelanggan',
-                'keterangan' => "objek=pelanggan#{$id}; hasil=berhasil; ket=Profil pelanggan diperbarui (kolom: {$kolomDiubah})",
-                'created_at' => now(),
-            ]);
+            AuditLogger::record(
+                aktorTipe: 'pelanggan',
+                aktorId: $id,
+                aksi: 'update_profil_pelanggan',
+                eventType: AuditLogger::EVENT_DATA_UPDATE,
+                objectType: 'pelanggan',
+                objectId: $id,
+                result: AuditLogger::RESULT_SUCCESS,
+                statusCode: 200,
+                keterangan: "objek=pelanggan#{$id}; hasil=berhasil; ket=Profil pelanggan diperbarui (kolom: {$kolomDiubah})",
+                details: [
+                    'updated_fields' => array_keys($updateData),
+                ],
+                request: $request
+            );
         });
 
         $user = DB::table('pelanggan')

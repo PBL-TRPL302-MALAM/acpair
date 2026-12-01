@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Support\AuditLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -25,7 +26,7 @@ class AuthController extends Controller
 
         $now = now();
 
-        $pelangganId = DB::transaction(function () use ($validated, $now): int {
+        $pelangganId = DB::transaction(function () use ($validated, $now, $request): int {
             $id = DB::table('pelanggan')->insertGetId([
                 'no_telepon' => $validated['no_telepon'],
                 'pin_hash' => Hash::make($validated['pin']),
@@ -37,13 +38,23 @@ class AuthController extends Controller
                 'created_at' => $now,
             ]);
 
-            DB::table('activity_log')->insert([
-                'aktor_tipe' => 'pelanggan',
-                'aktor_id' => $id,
-                'aksi' => 'register_pelanggan',
-                'keterangan' => "objek=pelanggan#{$id}; hasil=berhasil; ket=Registrasi akun pelanggan baru ({$validated['no_telepon']})",
-                'created_at' => $now,
-            ]);
+            AuditLogger::record(
+                aktorTipe: 'pelanggan',
+                aktorId: $id,
+                aksi: 'register_pelanggan',
+                eventType: AuditLogger::EVENT_DATA_INSERT,
+                objectType: 'pelanggan',
+                objectId: $id,
+                result: AuditLogger::RESULT_SUCCESS,
+                statusCode: 201,
+                keterangan: "objek=pelanggan#{$id}; hasil=berhasil; ket=Registrasi akun pelanggan baru ({$validated['no_telepon']})",
+                details: [
+                    'nama' => $validated['nama'],
+                    'no_telepon' => $validated['no_telepon'],
+                ],
+                request: $request,
+                createdAt: $now
+            );
 
             return $id;
         });
@@ -104,7 +115,7 @@ class AuthController extends Controller
             $teknisiId = (int) $existing->id;
             $finalPrimary = $primaryDokumen ?? $existing->dokumen_verifikasi;
 
-            DB::transaction(function () use ($teknisiId, $validated, $existing, $finalPrimary, $primaryDokumen, $secondaryDokumen, $now): void {
+            DB::transaction(function () use ($teknisiId, $validated, $existing, $finalPrimary, $primaryDokumen, $secondaryDokumen, $now, $request): void {
                 DB::table('teknisi')
                     ->where('id', $teknisiId)
                     ->update([
@@ -118,13 +129,28 @@ class AuthController extends Controller
 
                 $ketExtra = self::buildDocumentLogSuffix($primaryDokumen, $secondaryDokumen);
 
-                DB::table('activity_log')->insert([
-                    'aktor_tipe' => 'teknisi',
-                    'aktor_id' => $teknisiId,
-                    'aksi' => 'reapply_teknisi',
-                    'keterangan' => "objek=teknisi#{$teknisiId}; hasil=berhasil; ket=Pengajuan ulang verifikasi teknisi ({$validated['no_telepon']}) status dikembalikan ke menunggu{$ketExtra}",
-                    'created_at' => $now,
-                ]);
+                AuditLogger::record(
+                    aktorTipe: 'teknisi',
+                    aktorId: $teknisiId,
+                    aksi: 'reapply_teknisi',
+                    eventType: AuditLogger::EVENT_DATA_UPDATE,
+                    objectType: 'teknisi',
+                    objectId: $teknisiId,
+                    result: AuditLogger::RESULT_SUCCESS,
+                    statusCode: 200,
+                    keterangan: "objek=teknisi#{$teknisiId}; hasil=berhasil; ket=Pengajuan ulang verifikasi teknisi ({$validated['no_telepon']}) status dikembalikan ke menunggu{$ketExtra}",
+                    details: [
+                        'nama' => $validated['nama'],
+                        'no_telepon' => $validated['no_telepon'],
+                        'domisili_kota' => $validated['domisili_kota'] ?? $existing->domisili_kota,
+                        'status_verifikasi_from' => 'ditolak',
+                        'status_verifikasi_to' => 'menunggu',
+                        'dokumen_verifikasi' => $finalPrimary,
+                        'dokumen_pendukung' => $secondaryDokumen,
+                    ],
+                    request: $request,
+                    createdAt: $now
+                );
             });
 
             $dokumenList = self::syncTeknisiDocumentJson($teknisiId, $finalPrimary, $secondaryDokumen);
@@ -139,7 +165,7 @@ class AuthController extends Controller
             ], 200);
         }
 
-        $teknisiId = DB::transaction(function () use ($validated, $primaryDokumen, $secondaryDokumen, $now): int {
+        $teknisiId = DB::transaction(function () use ($validated, $primaryDokumen, $secondaryDokumen, $now, $request): int {
             $id = DB::table('teknisi')->insertGetId([
                 'no_telepon' => $validated['no_telepon'],
                 'pin_hash' => Hash::make($validated['pin']),
@@ -157,13 +183,27 @@ class AuthController extends Controller
 
             $ketExtra = self::buildDocumentLogSuffix($primaryDokumen, $secondaryDokumen);
 
-            DB::table('activity_log')->insert([
-                'aktor_tipe' => 'teknisi',
-                'aktor_id' => $id,
-                'aksi' => 'register_teknisi',
-                'keterangan' => "objek=teknisi#{$id}; hasil=berhasil; ket=Registrasi akun teknisi baru menunggu verifikasi ({$validated['no_telepon']}){$ketExtra}",
-                'created_at' => $now,
-            ]);
+            AuditLogger::record(
+                aktorTipe: 'teknisi',
+                aktorId: $id,
+                aksi: 'register_teknisi',
+                eventType: AuditLogger::EVENT_DATA_INSERT,
+                objectType: 'teknisi',
+                objectId: $id,
+                result: AuditLogger::RESULT_SUCCESS,
+                statusCode: 201,
+                keterangan: "objek=teknisi#{$id}; hasil=berhasil; ket=Registrasi akun teknisi baru menunggu verifikasi ({$validated['no_telepon']}){$ketExtra}",
+                details: [
+                    'nama' => $validated['nama'],
+                    'no_telepon' => $validated['no_telepon'],
+                    'domisili_kota' => $validated['domisili_kota'] ?? null,
+                    'status_verifikasi' => 'menunggu',
+                    'dokumen_verifikasi' => $primaryDokumen,
+                    'dokumen_pendukung' => $secondaryDokumen,
+                ],
+                request: $request,
+                createdAt: $now
+            );
 
             return $id;
         });
@@ -314,6 +354,24 @@ class AuthController extends Controller
             ->first();
 
         if (! $user) {
+            AuditLogger::record(
+                aktorTipe: $validated['role'],
+                aktorId: null,
+                aksi: 'login_gagal',
+                eventType: AuditLogger::EVENT_LOGIN_FAILED,
+                objectType: $table,
+                objectId: null,
+                result: AuditLogger::RESULT_FAILED,
+                statusCode: 404,
+                keterangan: "objek={$table}; hasil=gagal; ket=Login gagal karena nomor telepon ({$validated['no_telepon']}) belum terdaftar",
+                details: [
+                    'role' => $validated['role'],
+                    'no_telepon' => $validated['no_telepon'],
+                    'code' => 'NOT_REGISTERED',
+                ],
+                request: $request
+            );
+
             return response()->json([
                 'success' => false,
                 'code' => 'NOT_REGISTERED',
@@ -322,6 +380,24 @@ class AuthController extends Controller
         }
 
         if (! Hash::check($validated['pin'], $user->pin_hash)) {
+            AuditLogger::record(
+                aktorTipe: $validated['role'],
+                aktorId: (int) $user->id,
+                aksi: 'login_gagal',
+                eventType: AuditLogger::EVENT_LOGIN_FAILED,
+                objectType: $table,
+                objectId: (int) $user->id,
+                result: AuditLogger::RESULT_FAILED,
+                statusCode: 401,
+                keterangan: "objek={$table}#{$user->id}; hasil=gagal; ket=Login gagal karena PIN tidak sesuai ({$validated['no_telepon']})",
+                details: [
+                    'role' => $validated['role'],
+                    'no_telepon' => $validated['no_telepon'],
+                    'code' => 'WRONG_PIN',
+                ],
+                request: $request
+            );
+
             return response()->json([
                 'success' => false,
                 'code' => 'WRONG_PIN',
@@ -330,10 +406,30 @@ class AuthController extends Controller
         }
 
         if ($validated['role'] === 'teknisi' && $user->status_verifikasi !== 'disetujui') {
+            $statusVerif = (string) ($user->status_verifikasi ?? 'menunggu');
+
+            AuditLogger::record(
+                aktorTipe: 'teknisi',
+                aktorId: (int) $user->id,
+                aksi: 'login_teknisi_ditolak',
+                eventType: AuditLogger::EVENT_UNAUTHORIZED_ACTION,
+                objectType: 'teknisi',
+                objectId: (int) $user->id,
+                result: AuditLogger::RESULT_DENIED,
+                statusCode: 403,
+                keterangan: "objek=teknisi#{$user->id}; hasil=ditolak; ket=Login teknisi ditolak karena status_verifikasi={$statusVerif} ({$user->no_telepon})",
+                details: [
+                    'no_telepon' => $user->no_telepon,
+                    'status_verifikasi' => $statusVerif,
+                    'code' => $statusVerif === 'ditolak' ? 'VERIFICATION_REJECTED' : 'PENDING_VERIFICATION',
+                ],
+                request: $request
+            );
+
             return $this->unapprovedTeknisiResponse($user);
         }
 
-        return $this->issueLoginSuccessResponse($user, $validated['role']);
+        return $this->issueLoginSuccessResponse($user, $validated['role'], true, $request);
     }
 
     public function checkTeknisiStatus(Request $request): JsonResponse
@@ -348,6 +444,23 @@ class AuthController extends Controller
             ->first();
 
         if (! $user) {
+            AuditLogger::record(
+                aktorTipe: 'teknisi',
+                aktorId: null,
+                aksi: 'login_gagal',
+                eventType: AuditLogger::EVENT_LOGIN_FAILED,
+                objectType: 'teknisi',
+                objectId: null,
+                result: AuditLogger::RESULT_FAILED,
+                statusCode: 404,
+                keterangan: "objek=teknisi; hasil=gagal; ket=Cek status login teknisi gagal karena nomor ({$validated['no_telepon']}) belum terdaftar",
+                details: [
+                    'no_telepon' => $validated['no_telepon'],
+                    'code' => 'NOT_REGISTERED',
+                ],
+                request: $request
+            );
+
             return response()->json([
                 'success' => false,
                 'code' => 'NOT_REGISTERED',
@@ -356,6 +469,23 @@ class AuthController extends Controller
         }
 
         if (! Hash::check($validated['pin'], $user->pin_hash)) {
+            AuditLogger::record(
+                aktorTipe: 'teknisi',
+                aktorId: (int) $user->id,
+                aksi: 'login_gagal',
+                eventType: AuditLogger::EVENT_LOGIN_FAILED,
+                objectType: 'teknisi',
+                objectId: (int) $user->id,
+                result: AuditLogger::RESULT_FAILED,
+                statusCode: 401,
+                keterangan: "objek=teknisi#{$user->id}; hasil=gagal; ket=Cek status login teknisi gagal karena PIN tidak sesuai ({$validated['no_telepon']})",
+                details: [
+                    'no_telepon' => $validated['no_telepon'],
+                    'code' => 'WRONG_PIN',
+                ],
+                request: $request
+            );
+
             return response()->json([
                 'success' => false,
                 'code' => 'WRONG_PIN',
@@ -367,7 +497,7 @@ class AuthController extends Controller
             return $this->unapprovedTeknisiResponse($user, 200);
         }
 
-        return $this->issueLoginSuccessResponse($user, 'teknisi', false);
+        return $this->issueLoginSuccessResponse($user, 'teknisi', false, $request);
     }
 
     private function unapprovedTeknisiResponse(object $user, int $httpStatus = 403): JsonResponse
@@ -421,7 +551,7 @@ class AuthController extends Controller
         ], $httpStatus);
     }
 
-    private function issueLoginSuccessResponse(object $user, string $role, bool $writeActivityLog = true): JsonResponse
+    private function issueLoginSuccessResponse(object $user, string $role, bool $writeActivityLog = true, ?Request $request = null): JsonResponse
     {
         unset($user->pin_hash);
 
@@ -435,13 +565,23 @@ class AuthController extends Controller
         ], now()->addDays(7));
 
         if ($writeActivityLog) {
-            DB::table('activity_log')->insert([
-                'aktor_tipe' => $role,
-                'aktor_id' => $user->id,
-                'aksi' => 'login',
-                'keterangan' => "objek={$role}#{$user->id}; hasil=berhasil; ket=Login berhasil melalui REST API",
-                'created_at' => now(),
-            ]);
+            AuditLogger::record(
+                aktorTipe: $role,
+                aktorId: (int) $user->id,
+                aksi: 'login',
+                eventType: AuditLogger::EVENT_LOGIN_SUCCESS,
+                objectType: $role,
+                objectId: (int) $user->id,
+                result: AuditLogger::RESULT_SUCCESS,
+                statusCode: 200,
+                keterangan: "objek={$role}#{$user->id}; hasil=berhasil; ket=Login berhasil melalui REST API",
+                details: [
+                    'role' => $role,
+                    'no_telepon' => $user->no_telepon,
+                    'nama' => $user->nama,
+                ],
+                request: $request
+            );
         }
 
         return response()->json([

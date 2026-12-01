@@ -4,11 +4,22 @@
     $rawAksi = (string) ($log->aksi ?? 'aktivitas');
     $aksiMap = [
         'login_admin' => 'Admin masuk ke portal',
+        'login_admin_gagal' => 'Percobaan login admin gagal',
         'logout_admin' => 'Admin keluar dari portal',
+        'login' => 'Pengguna masuk ke aplikasi',
+        'login_gagal' => 'Percobaan login gagal',
+        'login_teknisi_ditolak' => 'Login teknisi ditolak',
+        'akses_admin_ditolak' => 'Akses halaman admin ditolak',
+        'akses_dokumen_ditolak' => 'Akses dokumen ditolak',
+        'register_pelanggan' => 'Registrasi pelanggan baru',
+        'register_teknisi' => 'Pendaftaran teknisi baru',
+        'reapply_teknisi' => 'Pengajuan ulang verifikasi teknisi',
         'verifikasi_teknisi_disetujui' => 'Teknisi disetujui',
         'verifikasi_teknisi_ditolak' => 'Verifikasi teknisi ditolak',
         'aktifkan_akun_teknisi' => 'Akun teknisi diaktifkan',
         'nonaktifkan_akun_teknisi' => 'Akun teknisi dinonaktifkan',
+        'toggle_akun_teknisi_ditolak' => 'Perubahan status akun ditolak',
+        'update_status_ketersediaan_ditolak' => 'Perubahan status online ditolak',
         'tambah_layanan' => 'Layanan baru ditambahkan',
         'update_layanan' => 'Layanan & harga diperbarui',
     ];
@@ -26,10 +37,13 @@
         'admin' => 'Admin',
         'teknisi' => 'Teknisi',
         'pelanggan' => 'Pelanggan',
+        'guest' => 'Tamu',
         default => ucfirst((string) ($log->aktor_tipe ?? 'Sistem')),
     };
 
+    $logResult = strtoupper((string) ($log->result ?? ''));
     $dotColor = match (true) {
+        $logResult === 'DENIED' || $logResult === 'FAILED' || str_contains($rawAksi, 'gagal') => 'bg-[#DC2626]',
         str_contains($rawAksi, 'ditolak') || str_contains($rawAksi, 'nonaktif') => 'bg-[#E6B89C]',
         str_contains($rawAksi, 'disetujui') || str_contains($rawAksi, 'aktifkan') => 'bg-[#059669]',
         default => 'bg-[#38BDF8]',
@@ -58,7 +72,7 @@
             </p>
         @endif
         <div class="text-[11px] font-medium text-[#6E7385]/85 mt-1">
-            Oleh {{ $aktorLabel }} #{{ $log->aktor_id }}
+            Oleh {{ $aktorLabel }}@if ($log->aktor_id) #{{ $log->aktor_id }}@endif
         </div>
     </div>
 </div>

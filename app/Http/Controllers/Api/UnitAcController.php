@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Support\AuditLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -61,7 +62,7 @@ class UnitAcController extends Controller
             'catatan' => ['nullable', 'string'],
         ]);
 
-        $unitId = DB::transaction(function () use ($id, $validated): int {
+        $unitId = DB::transaction(function () use ($id, $validated, $request): int {
             $insertedId = DB::table('unit_ac')->insertGetId([
                 'pelanggan_id' => $id,
                 'jenis_ac' => $validated['jenis_ac'],
@@ -70,13 +71,24 @@ class UnitAcController extends Controller
                 'catatan' => $validated['catatan'] ?? null,
             ]);
 
-            DB::table('activity_log')->insert([
-                'aktor_tipe' => 'pelanggan',
-                'aktor_id' => $id,
-                'aksi' => 'tambah_unit_ac',
-                'keterangan' => "objek=unit_ac#{$insertedId}; hasil=berhasil; ket=Menambahkan unit AC baru ({$validated['jenis_ac']} - {$validated['merek']} {$validated['kapasitas_pk']})",
-                'created_at' => now(),
-            ]);
+            AuditLogger::record(
+                aktorTipe: 'pelanggan',
+                aktorId: $id,
+                aksi: 'tambah_unit_ac',
+                eventType: AuditLogger::EVENT_DATA_INSERT,
+                objectType: 'unit_ac',
+                objectId: $insertedId,
+                result: AuditLogger::RESULT_SUCCESS,
+                statusCode: 201,
+                keterangan: "objek=unit_ac#{$insertedId}; hasil=berhasil; ket=Menambahkan unit AC baru ({$validated['jenis_ac']} - {$validated['merek']} {$validated['kapasitas_pk']})",
+                details: [
+                    'pelanggan_id' => $id,
+                    'jenis_ac' => $validated['jenis_ac'],
+                    'merek' => $validated['merek'],
+                    'kapasitas_pk' => $validated['kapasitas_pk'],
+                ],
+                request: $request
+            );
 
             return $insertedId;
         });

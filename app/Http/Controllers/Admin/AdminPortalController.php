@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Support\AuditLogger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -474,20 +475,29 @@ class AdminPortalController extends Controller
 
         $adminId = (int) $request->session()->get('admin_id', 1);
 
-        $layananId = DB::transaction(function () use ($validated, $adminId): int {
+        $layananId = DB::transaction(function () use ($validated, $adminId, $request): int {
             $id = DB::table('layanan')->insertGetId([
                 'nama_layanan' => trim($validated['nama_layanan']),
                 'harga' => (float) $validated['harga'],
                 'deskripsi' => isset($validated['deskripsi']) ? trim($validated['deskripsi']) : null,
             ]);
 
-            DB::table('activity_log')->insert([
-                'aktor_tipe' => 'admin',
-                'aktor_id' => $adminId,
-                'aksi' => 'tambah_layanan',
-                'keterangan' => "objek=layanan#{$id}; hasil=berhasil; ket=Menambahkan katalog layanan baru {$validated['nama_layanan']} (harga: {$validated['harga']})",
-                'created_at' => now(),
-            ]);
+            AuditLogger::record(
+                aktorTipe: 'admin',
+                aktorId: $adminId,
+                aksi: 'tambah_layanan',
+                eventType: AuditLogger::EVENT_DATA_INSERT,
+                objectType: 'layanan',
+                objectId: $id,
+                result: AuditLogger::RESULT_SUCCESS,
+                statusCode: 201,
+                keterangan: "objek=layanan#{$id}; hasil=berhasil; ket=Menambahkan katalog layanan baru {$validated['nama_layanan']} (harga: {$validated['harga']})",
+                details: [
+                    'nama_layanan' => trim($validated['nama_layanan']),
+                    'harga' => (float) $validated['harga'],
+                ],
+                request: $request
+            );
 
             return $id;
         });
@@ -514,7 +524,7 @@ class AdminPortalController extends Controller
 
         $adminId = (int) $request->session()->get('admin_id', 1);
 
-        DB::transaction(function () use ($id, $validated, $adminId): void {
+        DB::transaction(function () use ($id, $validated, $existing, $adminId, $request): void {
             DB::table('layanan')
                 ->where('id', $id)
                 ->update([
@@ -523,13 +533,24 @@ class AdminPortalController extends Controller
                     'deskripsi' => isset($validated['deskripsi']) ? trim($validated['deskripsi']) : null,
                 ]);
 
-            DB::table('activity_log')->insert([
-                'aktor_tipe' => 'admin',
-                'aktor_id' => $adminId,
-                'aksi' => 'update_layanan',
-                'keterangan' => "objek=layanan#{$id}; hasil=berhasil; ket=Memperbarui layanan {$validated['nama_layanan']} menjadi harga {$validated['harga']}",
-                'created_at' => now(),
-            ]);
+            AuditLogger::record(
+                aktorTipe: 'admin',
+                aktorId: $adminId,
+                aksi: 'update_layanan',
+                eventType: AuditLogger::EVENT_DATA_UPDATE,
+                objectType: 'layanan',
+                objectId: $id,
+                result: AuditLogger::RESULT_SUCCESS,
+                statusCode: 200,
+                keterangan: "objek=layanan#{$id}; hasil=berhasil; ket=Memperbarui layanan {$validated['nama_layanan']} menjadi harga {$validated['harga']}",
+                details: [
+                    'nama_layanan_from' => $existing->nama_layanan ?? null,
+                    'nama_layanan_to' => trim($validated['nama_layanan']),
+                    'harga_from' => isset($existing->harga) ? (float) $existing->harga : null,
+                    'harga_to' => (float) $validated['harga'],
+                ],
+                request: $request
+            );
         });
 
         return redirect()

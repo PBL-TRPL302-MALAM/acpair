@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Support\AuditLogger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -292,6 +293,21 @@ class TeknisiVerifikasiController extends Controller
 
         $relativePath = self::normalizePrivateVerifikasiPath((string) $rawDocPath);
         if (str_contains($relativePath, '..')) {
+            AuditLogger::record(
+                aktorTipe: $request->session()->has('admin_id') ? 'admin' : 'guest',
+                aktorId: $request->session()->has('admin_id') ? (int) $request->session()->get('admin_id') : null,
+                aksi: 'akses_dokumen_ditolak',
+                eventType: AuditLogger::EVENT_UNAUTHORIZED_ACTION,
+                objectType: 'teknisi',
+                objectId: $id,
+                result: AuditLogger::RESULT_DENIED,
+                statusCode: 403,
+                keterangan: "objek=teknisi#{$id}; hasil=ditolak; ket=Path dokumen tidak valid (terdeteksi traversal)",
+                details: [
+                    'reason' => 'invalid_path_traversal',
+                ],
+                request: $request
+            );
             abort(403, 'Path dokumen tidak valid.');
         }
 
@@ -334,6 +350,21 @@ class TeknisiVerifikasiController extends Controller
         $normalizedFile = str_replace('\\', '/', $realFilePath);
 
         if (! str_starts_with($normalizedFile, $normalizedRoot)) {
+            AuditLogger::record(
+                aktorTipe: $request->session()->has('admin_id') ? 'admin' : 'guest',
+                aktorId: $request->session()->has('admin_id') ? (int) $request->session()->get('admin_id') : null,
+                aksi: 'akses_dokumen_ditolak',
+                eventType: AuditLogger::EVENT_UNAUTHORIZED_ACTION,
+                objectType: 'teknisi',
+                objectId: $id,
+                result: AuditLogger::RESULT_DENIED,
+                statusCode: 403,
+                keterangan: "objek=teknisi#{$id}; hasil=ditolak; ket=Akses ditolak karena file dokumen berada di luar storage/app/private",
+                details: [
+                    'reason' => 'outside_private_storage',
+                ],
+                request: $request
+            );
             abort(403, 'Akses ditolak: File berada di luar storage/app/private.');
         }
 
@@ -495,22 +526,34 @@ class TeknisiVerifikasiController extends Controller
             : '';
         $adminId = (int) $request->session()->get('admin_id', 1);
 
-        DB::transaction(function () use ($id, $teknisi, $statusBaru, $statusLama, $catatan, $adminId): void {
+        DB::transaction(function () use ($id, $teknisi, $statusBaru, $statusLama, $catatan, $catatanTrimmed, $adminId, $request): void {
             DB::table('teknisi')
                 ->where('id', $id)
                 ->update([
                     'status_verifikasi' => $statusBaru,
                 ]);
 
-            DB::table('activity_log')->insert([
-                'aktor_tipe' => 'admin',
-                'aktor_id' => $adminId,
-                'aksi' => $statusBaru === 'disetujui'
+            AuditLogger::record(
+                aktorTipe: 'admin',
+                aktorId: $adminId,
+                aksi: $statusBaru === 'disetujui'
                     ? 'verifikasi_teknisi_disetujui'
                     : 'verifikasi_teknisi_ditolak',
-                'keterangan' => "objek=teknisi#{$id}; hasil=berhasil; ket=Status verifikasi teknisi {$teknisi->nama} ({$teknisi->no_telepon}) diubah dari {$statusLama} menjadi {$statusBaru}{$catatan}",
-                'created_at' => now(),
-            ]);
+                eventType: AuditLogger::EVENT_DATA_UPDATE,
+                objectType: 'teknisi',
+                objectId: $id,
+                result: AuditLogger::RESULT_SUCCESS,
+                statusCode: 200,
+                keterangan: "objek=teknisi#{$id}; hasil=berhasil; ket=Status verifikasi teknisi {$teknisi->nama} ({$teknisi->no_telepon}) diubah dari {$statusLama} menjadi {$statusBaru}{$catatan}",
+                details: [
+                    'nama_teknisi' => $teknisi->nama,
+                    'no_telepon' => $teknisi->no_telepon,
+                    'status_verifikasi_from' => $statusLama,
+                    'status_verifikasi_to' => $statusBaru,
+                    'catatan' => $catatanTrimmed !== '' ? $catatanTrimmed : null,
+                ],
+                request: $request
+            );
         });
 
         $label = $statusBaru === 'disetujui' ? 'disetujui' : 'ditolak';
@@ -542,7 +585,28 @@ class TeknisiVerifikasiController extends Controller
                 ->with('error', "Teknisi dengan ID #{$id} tidak ditemukan.");
         }
 
+        $adminId = (int) $request->session()->get('admin_id', 1);
+
         if ($teknisi->status_verifikasi !== 'disetujui') {
+            AuditLogger::record(
+                aktorTipe: 'admin',
+                aktorId: $adminId,
+                aksi: 'toggle_akun_teknisi_ditolak',
+                eventType: AuditLogger::EVENT_UNAUTHORIZED_ACTION,
+                objectType: 'teknisi',
+                objectId: $id,
+                result: AuditLogger::RESULT_DENIED,
+                statusCode: 403,
+                keterangan: "objek=teknisi#{$id}; hasil=ditolak; ket=Perubahan status akun teknisi {$teknisi->nama} ditolak karena status_verifikasi masih {$teknisi->status_verifikasi}",
+                details: [
+                    'nama_teknisi' => $teknisi->nama,
+                    'status_verifikasi' => $teknisi->status_verifikasi,
+                    'status_ketersediaan' => $teknisi->status_ketersediaan,
+                    'reason' => 'unverified_technician_account',
+                ],
+                request: $request
+            );
+
             return redirect()
                 ->route('admin.teknisi.index')
                 ->with('error', "Status akun teknisi {$teknisi->nama} belum dapat diubah karena belum disetujui pada tahap verifikasi.");
@@ -551,9 +615,8 @@ class TeknisiVerifikasiController extends Controller
         $statusKetersediaanLama = (string) ($teknisi->status_ketersediaan ?? 'offline');
         $willActivate = $statusKetersediaanLama === 'nonaktif';
         $statusKetersediaanBaru = $willActivate ? 'offline' : 'nonaktif';
-        $adminId = (int) $request->session()->get('admin_id', 1);
 
-        DB::transaction(function () use ($id, $teknisi, $willActivate, $statusKetersediaanLama, $statusKetersediaanBaru, $adminId): void {
+        DB::transaction(function () use ($id, $teknisi, $willActivate, $statusKetersediaanLama, $statusKetersediaanBaru, $adminId, $request): void {
             // Hanya perbarui status_ketersediaan ('nonaktif' <-> 'offline'), pertahankan status_verifikasi
             DB::table('teknisi')
                 ->where('id', $id)
@@ -566,13 +629,25 @@ class TeknisiVerifikasiController extends Controller
                 ? "diaktifkan kembali (status_ketersediaan: {$statusKetersediaanLama} -> {$statusKetersediaanBaru}, status_verifikasi tetap {$teknisi->status_verifikasi})"
                 : "dinonaktifkan (status_ketersediaan: {$statusKetersediaanLama} -> {$statusKetersediaanBaru}, status_verifikasi tetap {$teknisi->status_verifikasi})";
 
-            DB::table('activity_log')->insert([
-                'aktor_tipe' => 'admin',
-                'aktor_id' => $adminId,
-                'aksi' => $aksi,
-                'keterangan' => "objek=teknisi#{$id}; hasil=berhasil; ket=Akun teknisi {$teknisi->nama} ({$teknisi->no_telepon}) {$ketStatus}",
-                'created_at' => now(),
-            ]);
+            AuditLogger::record(
+                aktorTipe: 'admin',
+                aktorId: $adminId,
+                aksi: $aksi,
+                eventType: AuditLogger::EVENT_DATA_UPDATE,
+                objectType: 'teknisi',
+                objectId: $id,
+                result: AuditLogger::RESULT_SUCCESS,
+                statusCode: 200,
+                keterangan: "objek=teknisi#{$id}; hasil=berhasil; ket=Akun teknisi {$teknisi->nama} ({$teknisi->no_telepon}) {$ketStatus}",
+                details: [
+                    'nama_teknisi' => $teknisi->nama,
+                    'no_telepon' => $teknisi->no_telepon,
+                    'status_ketersediaan_from' => $statusKetersediaanLama,
+                    'status_ketersediaan_to' => $statusKetersediaanBaru,
+                    'status_verifikasi' => $teknisi->status_verifikasi,
+                ],
+                request: $request
+            );
         });
 
         $label = $willActivate ? 'diaktifkan kembali (Offline)' : 'dinonaktifkan (Nonaktif)';

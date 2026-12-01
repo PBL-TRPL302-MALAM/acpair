@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Support\AuditLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -91,7 +92,8 @@ class TemuanController extends Controller
             $validated,
             $fotoPath,
             $estimasiBiaya,
-            $now
+            $now,
+            $request
         ): int {
             $insertedId = DB::table('temuan_tambahan')->insertGetId([
                 'order_id' => $id,
@@ -104,13 +106,25 @@ class TemuanController extends Controller
                 'created_at' => $now,
             ]);
 
-            DB::table('activity_log')->insert([
-                'aktor_tipe' => 'teknisi',
-                'aktor_id' => $teknisiId,
-                'aksi' => 'tambah_temuan_tambahan',
-                'keterangan' => "objek=temuan_tambahan#{$insertedId}; hasil=berhasil; ket=Menambahkan temuan kerusakan tambahan pada orders#{$id} (estimasi_biaya: {$estimasiBiaya})",
-                'created_at' => $now,
-            ]);
+            AuditLogger::record(
+                aktorTipe: 'teknisi',
+                aktorId: $teknisiId,
+                aksi: 'tambah_temuan_tambahan',
+                eventType: AuditLogger::EVENT_DATA_INSERT,
+                objectType: 'temuan_tambahan',
+                objectId: $insertedId,
+                result: AuditLogger::RESULT_SUCCESS,
+                statusCode: 201,
+                keterangan: "objek=temuan_tambahan#{$insertedId}; hasil=berhasil; ket=Menambahkan temuan kerusakan tambahan pada orders#{$id} (estimasi_biaya: {$estimasiBiaya})",
+                details: [
+                    'order_id' => $id,
+                    'teknisi_id' => $teknisiId,
+                    'estimasi_biaya' => $estimasiBiaya,
+                    'status_approval' => 'menunggu',
+                ],
+                request: $request,
+                createdAt: $now
+            );
 
             return $insertedId;
         });
@@ -143,7 +157,7 @@ class TemuanController extends Controller
             'status_approval' => ['required', 'in:disetujui,ditolak'],
         ]);
 
-        $result = DB::transaction(function () use ($id, $validated): ?array {
+        $result = DB::transaction(function () use ($id, $validated, $request): ?array {
             $temuan = DB::table('temuan_tambahan')
                 ->select('id', 'order_id', 'teknisi_id', 'status_approval')
                 ->where('id', $id)
@@ -181,13 +195,25 @@ class TemuanController extends Controller
                     'biaya_final' => $biayaFinal,
                 ]);
 
-            DB::table('activity_log')->insert([
-                'aktor_tipe' => 'pelanggan',
-                'aktor_id' => $order->pelanggan_id ?? null,
-                'aksi' => 'respon_temuan_tambahan',
-                'keterangan' => "objek=temuan_tambahan#{$id}; hasil=berhasil; ket=Respon temuan tambahan menjadi {$validated['status_approval']} pada orders#{$temuan->order_id} (biaya_tambahan_total: {$biayaTambahanTotal}, biaya_final: {$biayaFinal})",
-                'created_at' => now(),
-            ]);
+            AuditLogger::record(
+                aktorTipe: 'pelanggan',
+                aktorId: isset($order->pelanggan_id) ? (int) $order->pelanggan_id : null,
+                aksi: 'respon_temuan_tambahan',
+                eventType: AuditLogger::EVENT_DATA_UPDATE,
+                objectType: 'temuan_tambahan',
+                objectId: $id,
+                result: AuditLogger::RESULT_SUCCESS,
+                statusCode: 200,
+                keterangan: "objek=temuan_tambahan#{$id}; hasil=berhasil; ket=Respon temuan tambahan menjadi {$validated['status_approval']} pada orders#{$temuan->order_id} (biaya_tambahan_total: {$biayaTambahanTotal}, biaya_final: {$biayaFinal})",
+                details: [
+                    'order_id' => (int) $temuan->order_id,
+                    'status_approval_from' => $temuan->status_approval,
+                    'status_approval_to' => $validated['status_approval'],
+                    'biaya_tambahan_total' => $biayaTambahanTotal,
+                    'biaya_final' => $biayaFinal,
+                ],
+                request: $request
+            );
 
             return [
                 'order_id' => $temuan->order_id,

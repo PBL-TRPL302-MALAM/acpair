@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Support\AuditLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -35,6 +36,23 @@ class TeknisiController extends Controller
         }
 
         if ($teknisi->status_verifikasi !== 'ditolak') {
+            AuditLogger::record(
+                aktorTipe: 'teknisi',
+                aktorId: $id,
+                aksi: 'reapply_teknisi_ditolak',
+                eventType: AuditLogger::EVENT_UNAUTHORIZED_ACTION,
+                objectType: 'teknisi',
+                objectId: $id,
+                result: AuditLogger::RESULT_DENIED,
+                statusCode: 422,
+                keterangan: "objek=teknisi#{$id}; hasil=ditolak; ket=Pengajuan ulang verifikasi teknisi ditolak karena status_verifikasi saat ini {$teknisi->status_verifikasi}",
+                details: [
+                    'status_verifikasi' => $teknisi->status_verifikasi,
+                    'reason' => 'status_not_rejected',
+                ],
+                request: $request
+            );
+
             return response()->json([
                 'success' => false,
                 'message' => 'Pengajuan ulang hanya dapat dilakukan jika status verifikasi ditolak.',
@@ -58,20 +76,32 @@ class TeknisiController extends Controller
             $updateData['pin_hash'] = Hash::make($validated['pin']);
         }
 
-        DB::transaction(function () use ($id, $teknisi, $updateData, $primaryDokumen, $secondaryDokumen): void {
+        DB::transaction(function () use ($id, $teknisi, $updateData, $finalPrimary, $primaryDokumen, $secondaryDokumen, $request): void {
             DB::table('teknisi')
                 ->where('id', $id)
                 ->update($updateData);
 
             $ketExtra = AuthController::buildDocumentLogSuffix($primaryDokumen, $secondaryDokumen);
 
-            DB::table('activity_log')->insert([
-                'aktor_tipe' => 'teknisi',
-                'aktor_id' => $id,
-                'aksi' => 'reapply_teknisi',
-                'keterangan' => "objek=teknisi#{$id}; hasil=berhasil; ket=Pengajuan ulang verifikasi teknisi ({$teknisi->no_telepon}) status dikembalikan ke menunggu{$ketExtra}",
-                'created_at' => now(),
-            ]);
+            AuditLogger::record(
+                aktorTipe: 'teknisi',
+                aktorId: $id,
+                aksi: 'reapply_teknisi',
+                eventType: AuditLogger::EVENT_DATA_UPDATE,
+                objectType: 'teknisi',
+                objectId: $id,
+                result: AuditLogger::RESULT_SUCCESS,
+                statusCode: 200,
+                keterangan: "objek=teknisi#{$id}; hasil=berhasil; ket=Pengajuan ulang verifikasi teknisi ({$teknisi->no_telepon}) status dikembalikan ke menunggu{$ketExtra}",
+                details: [
+                    'no_telepon' => $teknisi->no_telepon,
+                    'status_verifikasi_from' => 'ditolak',
+                    'status_verifikasi_to' => 'menunggu',
+                    'dokumen_verifikasi' => $finalPrimary,
+                    'dokumen_pendukung' => $secondaryDokumen,
+                ],
+                request: $request
+            );
         });
 
         $dokumenList = AuthController::syncTeknisiDocumentJson($id, $finalPrimary, $secondaryDokumen);
@@ -117,7 +147,7 @@ class TeknisiController extends Controller
 
         $finalPrimary = $primaryDokumen ?? $teknisi->dokumen_verifikasi;
 
-        DB::transaction(function () use ($id, $teknisi, $finalPrimary, $primaryDokumen, $secondaryDokumen): void {
+        DB::transaction(function () use ($id, $teknisi, $finalPrimary, $primaryDokumen, $secondaryDokumen, $request): void {
             DB::table('teknisi')
                 ->where('id', $id)
                 ->update([
@@ -126,13 +156,23 @@ class TeknisiController extends Controller
 
             $ketExtra = AuthController::buildDocumentLogSuffix($primaryDokumen, $secondaryDokumen);
 
-            DB::table('activity_log')->insert([
-                'aktor_tipe' => 'teknisi',
-                'aktor_id' => $id,
-                'aksi' => 'upload_dokumen_teknisi',
-                'keterangan' => "objek=teknisi#{$id}; hasil=berhasil; ket=Unggah dokumen verifikasi teknisi ({$teknisi->no_telepon}){$ketExtra}",
-                'created_at' => now(),
-            ]);
+            AuditLogger::record(
+                aktorTipe: 'teknisi',
+                aktorId: $id,
+                aksi: 'upload_dokumen_teknisi',
+                eventType: AuditLogger::EVENT_DATA_UPDATE,
+                objectType: 'teknisi',
+                objectId: $id,
+                result: AuditLogger::RESULT_SUCCESS,
+                statusCode: 200,
+                keterangan: "objek=teknisi#{$id}; hasil=berhasil; ket=Unggah dokumen verifikasi teknisi ({$teknisi->no_telepon}){$ketExtra}",
+                details: [
+                    'no_telepon' => $teknisi->no_telepon,
+                    'dokumen_verifikasi' => $finalPrimary,
+                    'dokumen_pendukung' => $secondaryDokumen,
+                ],
+                request: $request
+            );
         });
 
         $dokumenList = AuthController::syncTeknisiDocumentJson($id, $finalPrimary, $secondaryDokumen);
@@ -646,6 +686,24 @@ class TeknisiController extends Controller
         }
 
         if ($teknisi->status_ketersediaan === 'nonaktif') {
+            AuditLogger::record(
+                aktorTipe: 'teknisi',
+                aktorId: $id,
+                aksi: 'update_status_ketersediaan_ditolak',
+                eventType: AuditLogger::EVENT_UNAUTHORIZED_ACTION,
+                objectType: 'teknisi',
+                objectId: $id,
+                result: AuditLogger::RESULT_DENIED,
+                statusCode: 403,
+                keterangan: "objek=teknisi#{$id}; hasil=ditolak; ket=Perubahan status ke {$validated['status_ketersediaan']} ditolak karena akun teknisi sedang dinonaktifkan Admin",
+                details: [
+                    'requested_status' => $validated['status_ketersediaan'],
+                    'current_status' => 'nonaktif',
+                    'code' => 'ACCOUNT_DEACTIVATED',
+                ],
+                request: $request
+            );
+
             return response()->json([
                 'success' => false,
                 'code' => 'ACCOUNT_DEACTIVATED',
@@ -673,18 +731,29 @@ class TeknisiController extends Controller
             ? " (koordinat: {$updateData['latitude']}, {$updateData['longitude']})"
             : '';
 
-        DB::transaction(function () use ($id, $updateData, $previousStatus, $validated, $coordInfo): void {
+        DB::transaction(function () use ($id, $updateData, $previousStatus, $validated, $coordInfo, $request): void {
             DB::table('teknisi')
                 ->where('id', $id)
                 ->update($updateData);
 
-            DB::table('activity_log')->insert([
-                'aktor_tipe' => 'teknisi',
-                'aktor_id' => $id,
-                'aksi' => 'update_status_ketersediaan',
-                'keterangan' => "objek=teknisi#{$id}; hasil=berhasil; ket=Status ketersediaan diubah dari {$previousStatus} menjadi {$validated['status_ketersediaan']}{$coordInfo}",
-                'created_at' => now(),
-            ]);
+            AuditLogger::record(
+                aktorTipe: 'teknisi',
+                aktorId: $id,
+                aksi: 'update_status_ketersediaan',
+                eventType: AuditLogger::EVENT_DATA_UPDATE,
+                objectType: 'teknisi',
+                objectId: $id,
+                result: AuditLogger::RESULT_SUCCESS,
+                statusCode: 200,
+                keterangan: "objek=teknisi#{$id}; hasil=berhasil; ket=Status ketersediaan diubah dari {$previousStatus} menjadi {$validated['status_ketersediaan']}{$coordInfo}",
+                details: [
+                    'status_ketersediaan_from' => $previousStatus,
+                    'status_ketersediaan_to' => $validated['status_ketersediaan'],
+                    'latitude' => $updateData['latitude'] ?? null,
+                    'longitude' => $updateData['longitude'] ?? null,
+                ],
+                request: $request
+            );
         });
 
         $teknisi->status_ketersediaan = $validated['status_ketersediaan'];
