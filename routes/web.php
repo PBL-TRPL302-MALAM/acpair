@@ -3,6 +3,7 @@
 use App\Http\Controllers\Admin\AdminAuthController;
 use App\Http\Controllers\Admin\AdminPortalController;
 use App\Http\Controllers\Admin\TeknisiVerifikasiController;
+use App\Http\Controllers\Api\PelangganController;
 use App\Http\Controllers\LandingController;
 use App\Http\Middleware\AdminAuthMiddleware;
 use Illuminate\Support\Facades\Route;
@@ -17,10 +18,13 @@ Route::prefix('admin')->name('admin.')->group(function (): void {
     Route::post('/login', [AdminAuthController::class, 'login'])->name('login.submit');
     Route::post('/logout', [AdminAuthController::class, 'logout'])->name('logout');
 
-    // Rute penyajian dokumen verifikasi teknisi dari storage/app/private
+    // Rute penyajian dokumen verifikasi teknisi & foto profil pelanggan dari storage/app/private
     Route::get('/teknisi/{id}/dokumen/{index?}', [TeknisiVerifikasiController::class, 'dokumen'])
         ->whereNumber('id')
         ->name('teknisi.dokumen');
+    Route::get('/pelanggan/{id}/foto-profil', [PelangganController::class, 'showFotoProfil'])
+        ->whereNumber('id')
+        ->name('pelanggan.foto-profil');
 
     // Seluruh rute portal Admin dilindungi oleh session middleware AdminAuthMiddleware
     Route::middleware(AdminAuthMiddleware::class)->group(function (): void {

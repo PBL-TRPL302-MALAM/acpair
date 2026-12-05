@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Support\OrderBroadcastService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -206,34 +207,61 @@ class NotificationController extends Controller
         $items = [];
 
         $teknisi = DB::table('teknisi')
-            ->select('id', 'nama', 'status_ketersediaan')
+            ->select(
+                'id',
+                'nama',
+                'status_verifikasi',
+                'status_ketersediaan',
+                'latitude',
+                'longitude'
+            )
             ->where('id', $teknisiId)
             ->first();
 
-        // 1. Jika teknisi berstatus 'online', sertakan pesanan baru berstatus 'menunggu_teknisi'
-        if ($teknisi && $teknisi->status_ketersediaan === 'online') {
-            $pesananBaru = DB::table('orders')
+        // 1. Jika teknisi terverifikasi, berstatus 'online', dan tidak sedang mengerjakan order aktif,
+        //    sertakan pesanan baru berstatus 'menunggu_teknisi' sesuai prioritas radius lokasi
+        if (
+            $teknisi
+            && $teknisi->status_verifikasi === 'disetujui'
+            && $teknisi->status_ketersediaan === 'online'
+        ) {
+            $rawPesananBaru = DB::table('orders')
                 ->leftJoin('layanan', 'orders.layanan_id', '=', 'layanan.id')
                 ->leftJoin('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
                 ->select(
                     'orders.id',
+                    'orders.teknisi_id',
+                    'orders.lokasi_lat',
+                    'orders.lokasi_lng',
                     'orders.alamat_detail',
                     'orders.created_at',
                     'layanan.nama_layanan',
                     'pelanggan.nama as nama_pelanggan'
                 )
                 ->where('orders.status', 'menunggu_teknisi')
+                ->whereNull('orders.teknisi_id')
+                ->orderByDesc('orders.id')
                 ->get();
+
+            $pesananBaru = OrderBroadcastService::filterAndSortOrdersForTeknisi(
+                $teknisi,
+                $rawPesananBaru
+            );
 
             foreach ($pesananBaru as $order) {
                 $namaLayanan = $order->nama_layanan ?: 'Servis AC';
                 $alamat = $order->alamat_detail ?: 'Lokasi Pelanggan';
+                $jarakInfo = isset($order->jarak_km) && $order->jarak_km !== null
+                    ? ' (' . number_format((float) $order->jarak_km, 1, '.', '') . ' km' . (! empty($order->estimasi_eta) ? ', ' . $order->estimasi_eta : '') . ')'
+                    : '';
 
                 $items[] = [
-                    'judul' => 'Pesanan Baru Tersedia',
-                    'pesan' => "Pesanan baru #{$order->id} ({$namaLayanan}) di {$alamat} siap untuk Anda terima.",
+                    'judul' => 'Pesanan Baru di Sekitar Anda',
+                    'pesan' => "Pesanan baru #{$order->id} ({$namaLayanan}){$jarakInfo} di {$alamat} siap untuk Anda terima.",
                     'tipe' => 'pesanan_baru',
                     'order_id' => (int) $order->id,
+                    'jarak_km' => $order->jarak_km ?? null,
+                    'estimasi_eta' => $order->estimasi_eta ?? null,
                     'waktu' => (string) ($order->created_at ?? now()),
                 ];
             }

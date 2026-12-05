@@ -4,15 +4,265 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Support\AuditLogger;
+use App\Support\OrderBroadcastService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 class TeknisiController extends Controller
 {
+    public function showProfil(int $id): JsonResponse
+    {
+        $teknisi = DB::table('teknisi')
+            ->select(
+                'id',
+                'no_telepon',
+                'nama',
+                'domisili_kota',
+                'kompetensi',
+                'dokumen_verifikasi',
+                'status_verifikasi',
+                'status_ketersediaan',
+                'latitude',
+                'longitude',
+                'rating_rata',
+                'created_at'
+            )
+            ->where('id', $id)
+            ->first();
+
+        if (! $teknisi) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Teknisi tidak ditemukan',
+            ], 404);
+        }
+
+        $jumlahUlasan = DB::table('rating_ulasan')
+            ->where('teknisi_id', $id)
+            ->count();
+        $ratingRata = (float) ($teknisi->rating_rata ?? 0.0);
+        if ($jumlahUlasan > 0) {
+            $avgSkor = round((float) DB::table('rating_ulasan')
+                ->where('teknisi_id', $id)
+                ->avg('skor'), 1);
+            if ($avgSkor > 0 && $ratingRata !== $avgSkor) {
+                DB::table('teknisi')
+                    ->where('id', $id)
+                    ->update(['rating_rata' => $avgSkor]);
+                $ratingRata = $avgSkor;
+            }
+        }
+        $teknisi->rating_rata = $ratingRata;
+        $teknisi->jumlah_ulasan = $jumlahUlasan;
+        $teknisi->jumlah_proses = DB::table('orders')
+            ->where('teknisi_id', $id)
+            ->whereIn('status', ['diterima', 'menuju_lokasi', 'dikerjakan'])
+            ->count();
+        $teknisi->jumlah_selesai = DB::table('orders')
+            ->where('teknisi_id', $id)
+            ->where('status', 'selesai')
+            ->count();
+
+        return response()->json([
+            'success' => true,
+            'data' => $teknisi,
+        ]);
+    }
+
+    public function updateProfil(Request $request, int $id): JsonResponse
+    {
+        $teknisi = DB::table('teknisi')
+            ->where('id', $id)
+            ->first();
+
+        if (! $teknisi) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Teknisi tidak ditemukan',
+            ], 404);
+        }
+
+        $validated = $request->validate([
+            'nama' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'no_telepon' => [
+                'sometimes',
+                'nullable',
+                'string',
+                'max:20',
+                Rule::unique('teknisi', 'no_telepon')->ignore($id),
+            ],
+            'domisili_kota' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'kompetensi' => ['sometimes', 'nullable', 'string'],
+            'dokumen_verifikasi' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:5120'],
+            'dokumen_pendukung' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:5120'],
+        ]);
+
+        $uploaded = AuthController::storeUploadedTeknisiDocuments($request);
+        $primaryDokumen = $uploaded['primary'];
+        $secondaryDokumen = $uploaded['secondary'];
+
+        $updateData = [];
+
+        if (array_key_exists('nama', $validated) && $validated['nama'] !== null && trim((string) $validated['nama']) !== '') {
+            $updateData['nama'] = trim((string) $validated['nama']);
+        }
+
+        if (array_key_exists('no_telepon', $validated) && $validated['no_telepon'] !== null && trim((string) $validated['no_telepon']) !== '') {
+            $updateData['no_telepon'] = trim((string) $validated['no_telepon']);
+        }
+
+        if (array_key_exists('domisili_kota', $validated) && $validated['domisili_kota'] !== null) {
+            $updateData['domisili_kota'] = trim((string) $validated['domisili_kota']);
+        }
+
+        if (array_key_exists('kompetensi', $validated) && $validated['kompetensi'] !== null) {
+            $updateData['kompetensi'] = trim((string) $validated['kompetensi']);
+        }
+
+        if ($primaryDokumen !== null) {
+            $updateData['dokumen_verifikasi'] = $primaryDokumen;
+        }
+
+        if ($updateData === [] && $secondaryDokumen === null) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Minimal satu field profil harus dikirim untuk diperbarui',
+            ], 422);
+        }
+
+        $kolomDiubah = implode(', ', array_keys($updateData));
+
+        DB::transaction(function () use ($id, $updateData, $kolomDiubah, $primaryDokumen, $secondaryDokumen, $request): void {
+            if ($updateData !== []) {
+                DB::table('teknisi')
+                    ->where('id', $id)
+                    ->update($updateData);
+            }
+
+            $ketExtra = AuthController::buildDocumentLogSuffix($primaryDokumen, $secondaryDokumen);
+
+            AuditLogger::record(
+                aktorTipe: 'teknisi',
+                aktorId: $id,
+                aksi: 'update_profil_teknisi',
+                eventType: AuditLogger::EVENT_DATA_UPDATE,
+                objectType: 'teknisi',
+                objectId: $id,
+                result: AuditLogger::RESULT_SUCCESS,
+                statusCode: 200,
+                keterangan: "objek=teknisi#{$id}; hasil=berhasil; ket=Profil teknisi diperbarui (kolom: {$kolomDiubah}){$ketExtra}",
+                details: [
+                    'updated_fields' => array_keys($updateData),
+                    'dokumen_verifikasi' => $primaryDokumen,
+                    'dokumen_pendukung' => $secondaryDokumen,
+                ],
+                request: $request
+            );
+        });
+
+        $finalPrimary = $primaryDokumen ?? $teknisi->dokumen_verifikasi;
+        $dokumenList = AuthController::syncTeknisiDocumentJson($id, $finalPrimary, $secondaryDokumen);
+        $updated = AuthController::fetchTeknisiProfile($id, $secondaryDokumen, $dokumenList);
+
+        if ($updated) {
+            $updated->rating_rata = (float) ($updated->rating_rata ?? 0.0);
+            $updated->jumlah_ulasan = DB::table('rating_ulasan')
+                ->where('teknisi_id', $id)
+                ->count();
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Data dan dokumen profil teknisi berhasil diperbarui.',
+            'data' => $updated,
+        ]);
+    }
+
+    public function updatePin(Request $request, int $id): JsonResponse
+    {
+        $teknisi = DB::table('teknisi')
+            ->select('id', 'no_telepon', 'pin_hash')
+            ->where('id', $id)
+            ->first();
+
+        if (! $teknisi) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Teknisi tidak ditemukan',
+            ], 404);
+        }
+
+        $currentPin = (string) ($request->input('pin_lama')
+            ?? $request->input('current_pin')
+            ?? $request->input('old_pin')
+            ?? '');
+        $newPin = (string) ($request->input('pin_baru')
+            ?? $request->input('new_pin')
+            ?? $request->input('pin')
+            ?? '');
+
+        if (! preg_match('/^\d{6}$/', trim($currentPin))) {
+            return response()->json([
+                'success' => false,
+                'message' => 'PIN saat ini wajib terdiri dari 6 digit angka.',
+            ], 422);
+        }
+
+        if (! preg_match('/^\d{6}$/', trim($newPin))) {
+            return response()->json([
+                'success' => false,
+                'message' => 'PIN baru wajib terdiri dari 6 digit angka.',
+            ], 422);
+        }
+
+        if (! Hash::check(trim($currentPin), $teknisi->pin_hash)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'PIN saat ini yang Anda masukkan tidak sesuai.',
+            ], 422);
+        }
+
+        if (trim($newPin) === trim($currentPin)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'PIN baru tidak boleh sama dengan PIN saat ini.',
+            ], 422);
+        }
+
+        DB::transaction(function () use ($id, $teknisi, $newPin, $request): void {
+            DB::table('teknisi')
+                ->where('id', $id)
+                ->update([
+                    'pin_hash' => Hash::make(trim($newPin)),
+                ]);
+
+            AuditLogger::record(
+                aktorTipe: 'teknisi',
+                aktorId: $id,
+                aksi: 'ubah_pin_teknisi',
+                eventType: AuditLogger::EVENT_DATA_UPDATE,
+                objectType: 'teknisi',
+                objectId: $id,
+                result: AuditLogger::RESULT_SUCCESS,
+                statusCode: 200,
+                keterangan: "objek=teknisi#{$id}; hasil=berhasil; ket=PIN keamanan teknisi ({$teknisi->no_telepon}) diperbarui",
+                details: [
+                    'no_telepon' => $teknisi->no_telepon,
+                ],
+                request: $request
+            );
+        });
+
+        return response()->json([
+            'success' => true,
+            'message' => 'PIN keamanan akun berhasil diperbarui.',
+        ]);
+    }
     public function reapply(Request $request, int $id): JsonResponse
     {
         $validated = $request->validate([
@@ -272,15 +522,20 @@ class TeknisiController extends Controller
         ]);
     }
 
-    public function dashboard(int $id): JsonResponse
+    public function dashboard(Request $request, int $id): JsonResponse
     {
         $teknisi = DB::table('teknisi')
             ->select(
                 'id',
+                'no_telepon',
                 'nama',
                 'domisili_kota',
                 'kompetensi',
+                'dokumen_verifikasi',
+                'status_verifikasi',
                 'status_ketersediaan',
+                'latitude',
+                'longitude',
                 'rating_rata'
             )
             ->where('id', $id)
@@ -293,11 +548,11 @@ class TeknisiController extends Controller
             ], 404);
         }
 
-        $jumlahPesananMasuk = $teknisi->status_ketersediaan === 'nonaktif'
-            ? 0
-            : DB::table('orders')
-                ->where('status', 'menunggu_teknisi')
-                ->count();
+        $radiusKm = OrderBroadcastService::resolveRadiusKm(
+            $request->query('radius_km') ?? $request->input('radius_km')
+        );
+        $overrideLat = $request->query('latitude') ?? $request->query('lat');
+        $overrideLng = $request->query('longitude') ?? $request->query('lng');
 
         $jumlahProses = DB::table('orders')
             ->where('teknisi_id', $id)
@@ -309,7 +564,23 @@ class TeknisiController extends Controller
             ->where('status', 'selesai')
             ->count();
 
+        $jumlahUlasan = DB::table('rating_ulasan')
+            ->where('teknisi_id', $id)
+            ->count();
         $teknisiRatingRata = (float) ($teknisi->rating_rata ?? 0.0);
+        if ($jumlahUlasan > 0) {
+            $avgSkor = round((float) DB::table('rating_ulasan')
+                ->where('teknisi_id', $id)
+                ->avg('skor'), 1);
+            if ($avgSkor > 0 && $teknisiRatingRata !== $avgSkor) {
+                DB::table('teknisi')
+                    ->where('id', $id)
+                    ->update(['rating_rata' => $avgSkor]);
+                $teknisiRatingRata = $avgSkor;
+            }
+        }
+        $teknisi->rating_rata = $teknisiRatingRata;
+        $teknisi->jumlah_ulasan = $jumlahUlasan;
 
         $orderColumns = [
             'orders.id',
@@ -349,6 +620,11 @@ class TeknisiController extends Controller
                 ?? 0
             );
             $order->estimasi_biaya = $order->biaya_final;
+            $order->foto_profil_pelanggan = PelangganController::buildFotoProfilUrl(
+                (int) ($order->pelanggan_id ?? 0),
+                $order->foto_profil_pelanggan ?? null,
+                app()->bound('request') ? request() : null
+            );
 
             $pembayaran = DB::table('pembayaran')
                 ->select('id', 'status', 'transaction_id')
@@ -386,18 +662,38 @@ class TeknisiController extends Controller
             return $order;
         };
 
-        $pesananTersedia = $teknisi->status_ketersediaan === 'nonaktif'
-            ? collect()
-            : DB::table('orders')
+        $effectiveTechLat = OrderBroadcastService::hasValidCoordinates($overrideLat, $overrideLng)
+            ? (float) $overrideLat
+            : ($teknisi->latitude ?? null);
+        $effectiveTechLng = OrderBroadcastService::hasValidCoordinates($overrideLat, $overrideLng)
+            ? (float) $overrideLng
+            : ($teknisi->longitude ?? null);
+
+        $rawPesananTersedia = ($teknisi->status_ketersediaan === 'online'
+            && $teknisi->status_verifikasi === 'disetujui'
+            && $jumlahProses === 0)
+            ? DB::table('orders')
                 ->leftJoin('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
                 ->leftJoin('layanan', 'orders.layanan_id', '=', 'layanan.id')
                 ->leftJoin('unit_ac', 'orders.unit_ac_id', '=', 'unit_ac.id')
                 ->leftJoin('rating_ulasan', 'rating_ulasan.order_id', '=', 'orders.id')
                 ->select($orderColumns)
                 ->where('orders.status', 'menunggu_teknisi')
+                ->whereNull('orders.teknisi_id')
                 ->orderByDesc('orders.id')
                 ->get()
-                ->map($formatOrder);
+                ->map($formatOrder)
+            : collect();
+
+        $pesananTersedia = OrderBroadcastService::filterAndSortOrdersForTeknisi(
+            $teknisi,
+            $rawPesananTersedia,
+            $radiusKm,
+            $overrideLat,
+            $overrideLng
+        );
+
+        $jumlahPesananMasuk = $pesananTersedia->count();
 
         $pesananAktif = DB::table('orders')
             ->leftJoin('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
@@ -409,7 +705,13 @@ class TeknisiController extends Controller
             ->whereIn('orders.status', ['diterima', 'menuju_lokasi', 'dikerjakan'])
             ->orderByDesc('orders.id')
             ->get()
-            ->map($formatOrder);
+            ->map($formatOrder)
+            ->map(static fn (object $o): object => OrderBroadcastService::attachDistanceToOrder(
+                $o,
+                $effectiveTechLat,
+                $effectiveTechLng,
+                $radiusKm
+            ));
 
         $riwayatPesanan = DB::table('orders')
             ->leftJoin('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
@@ -428,6 +730,7 @@ class TeknisiController extends Controller
             'data' => [
                 'teknisi' => $teknisi,
                 'rating_rata' => $teknisiRatingRata,
+                'jumlah_ulasan' => $jumlahUlasan,
                 'jumlah_pesanan_masuk' => $jumlahPesananMasuk,
                 'jumlah_proses' => $jumlahProses,
                 'jumlah_selesai' => $jumlahSelesai,
@@ -453,7 +756,23 @@ class TeknisiController extends Controller
             ], 404);
         }
 
+        $jumlahUlasan = DB::table('rating_ulasan')
+            ->where('teknisi_id', $id)
+            ->count();
         $teknisiRatingRata = (float) ($teknisi->rating_rata ?? 0.0);
+        if ($jumlahUlasan > 0) {
+            $avgSkor = round((float) DB::table('rating_ulasan')
+                ->where('teknisi_id', $id)
+                ->avg('skor'), 1);
+            if ($avgSkor > 0 && $teknisiRatingRata !== $avgSkor) {
+                DB::table('teknisi')
+                    ->where('id', $id)
+                    ->update(['rating_rata' => $avgSkor]);
+                $teknisiRatingRata = $avgSkor;
+            }
+        }
+        $teknisi->rating_rata = $teknisiRatingRata;
+        $teknisi->jumlah_ulasan = $jumlahUlasan;
 
         $jumlahProses = DB::table('orders')
             ->where('teknisi_id', $id)
@@ -503,6 +822,11 @@ class TeknisiController extends Controller
                 ?? 0
             );
             $order->estimasi_biaya = $order->biaya_final;
+            $order->foto_profil_pelanggan = PelangganController::buildFotoProfilUrl(
+                (int) ($order->pelanggan_id ?? 0),
+                $order->foto_profil_pelanggan ?? null,
+                app()->bound('request') ? request() : null
+            );
 
             $pembayaran = DB::table('pembayaran')
                 ->select('id', 'status', 'transaction_id')
@@ -570,6 +894,7 @@ class TeknisiController extends Controller
             'data' => [
                 'teknisi' => $teknisi,
                 'rating_rata' => $teknisiRatingRata,
+                'jumlah_ulasan' => $jumlahUlasan,
                 'jumlah_proses' => $jumlahProses,
                 'jumlah_selesai' => $jumlahSelesai,
                 'pesanan_aktif' => $pesananAktif,
@@ -633,7 +958,16 @@ class TeknisiController extends Controller
             ->where('rating_ulasan.teknisi_id', $id)
             ->orderByDesc('rating_ulasan.created_at')
             ->orderByDesc('rating_ulasan.id')
-            ->get();
+            ->get()
+            ->map(static function (object $item): object {
+                $item->foto_profil_pelanggan = PelangganController::buildFotoProfilUrl(
+                    (int) ($item->pelanggan_id ?? 0),
+                    $item->foto_profil_pelanggan ?? null,
+                    app()->bound('request') ? request() : null
+                );
+
+                return $item;
+            });
 
         return response()->json([
             'success' => true,

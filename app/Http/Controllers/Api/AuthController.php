@@ -22,6 +22,9 @@ class AuthController extends Controller
             'alamat_detail' => ['nullable', 'string'],
             'lokasi_lat' => ['nullable', 'numeric'],
             'lokasi_lng' => ['nullable', 'numeric'],
+            'foto_profil' => PelangganController::profilePhotoValidationRules(false),
+            'foto' => PelangganController::profilePhotoValidationRules(false),
+            'avatar' => PelangganController::profilePhotoValidationRules(false),
         ]);
 
         $now = now();
@@ -38,6 +41,13 @@ class AuthController extends Controller
                 'created_at' => $now,
             ]);
 
+            $storedFotoPath = PelangganController::storeUploadedProfilePhoto($request, $id);
+            if ($storedFotoPath !== null) {
+                DB::table('pelanggan')
+                    ->where('id', $id)
+                    ->update(['foto_profil' => $storedFotoPath]);
+            }
+
             AuditLogger::record(
                 aktorTipe: 'pelanggan',
                 aktorId: $id,
@@ -51,6 +61,7 @@ class AuthController extends Controller
                 details: [
                     'nama' => $validated['nama'],
                     'no_telepon' => $validated['no_telepon'],
+                    'foto_profil_path' => $storedFotoPath,
                 ],
                 request: $request,
                 createdAt: $now
@@ -72,6 +83,10 @@ class AuthController extends Controller
             )
             ->where('id', $pelangganId)
             ->first();
+
+        if ($pelanggan) {
+            PelangganController::attachFotoProfilAttributes($pelanggan, $request);
+        }
 
         return response()->json([
             'success' => true,
@@ -554,6 +569,10 @@ class AuthController extends Controller
     private function issueLoginSuccessResponse(object $user, string $role, bool $writeActivityLog = true, ?Request $request = null): JsonResponse
     {
         unset($user->pin_hash);
+
+        if ($role === 'pelanggan') {
+            PelangganController::attachFotoProfilAttributes($user, $request);
+        }
 
         $token = Str::random(60);
 

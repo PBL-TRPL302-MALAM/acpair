@@ -24,7 +24,16 @@ Route::prefix('auth')->group(function (): void {
 Route::prefix('pelanggan')->group(function (): void {
     Route::get('/{id}/profil', [PelangganController::class, 'showProfil'])
         ->whereNumber('id');
-    Route::put('/{id}/profil', [PelangganController::class, 'updateProfil'])
+    Route::match(['put', 'patch', 'post'], '/{id}/profil', [PelangganController::class, 'updateProfil'])
+        ->whereNumber('id');
+    Route::post('/{id}/foto-profil', [PelangganController::class, 'uploadFotoProfil'])
+        ->whereNumber('id');
+    Route::post('/{id}/foto', [PelangganController::class, 'uploadFotoProfil'])
+        ->whereNumber('id');
+    Route::get('/{id}/foto-profil', [PelangganController::class, 'showFotoProfil'])
+        ->whereNumber('id')
+        ->name('api.pelanggan.foto-profil');
+    Route::get('/{id}/foto', [PelangganController::class, 'showFotoProfil'])
         ->whereNumber('id');
     Route::get('/{id}/unit-ac', [UnitAcController::class, 'index'])
         ->whereNumber('id');
@@ -64,6 +73,14 @@ Route::prefix('teknisi')->group(function (): void {
     Route::get('/{id}/dokumen/{index?}', [TeknisiVerifikasiController::class, 'dokumen'])
         ->whereNumber('id');
     Route::get('/{id}/status', [TeknisiController::class, 'status'])
+        ->whereNumber('id');
+    Route::get('/{id}/profil', [TeknisiController::class, 'showProfil'])
+        ->whereNumber('id');
+    Route::match(['put', 'patch', 'post'], '/{id}/profil', [TeknisiController::class, 'updateProfil'])
+        ->whereNumber('id');
+    Route::match(['patch', 'post'], '/{id}/pin', [TeknisiController::class, 'updatePin'])
+        ->whereNumber('id');
+    Route::post('/{id}/ubah-pin', [TeknisiController::class, 'updatePin'])
         ->whereNumber('id');
     Route::get('/{id}/dashboard', [TeknisiController::class, 'dashboard'])
         ->whereNumber('id');

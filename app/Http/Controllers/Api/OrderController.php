@@ -4,9 +4,11 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Support\AuditLogger;
+use App\Support\OrderBroadcastService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -24,9 +26,23 @@ class OrderController extends Controller
             }
         }
 
+        $radiusKm = OrderBroadcastService::resolveRadiusKm(
+            $request->query('radius_km') ?? $request->input('radius_km')
+        );
+        $queryLat = $request->query('latitude') ?? $request->query('lat') ?? $request->input('latitude');
+        $queryLng = $request->query('longitude') ?? $request->query('lng') ?? $request->input('longitude');
+
+        $teknisi = null;
         if ($teknisiId) {
             $teknisi = DB::table('teknisi')
-                ->select('id', 'nama', 'status_verifikasi', 'status_ketersediaan')
+                ->select(
+                    'id',
+                    'nama',
+                    'status_verifikasi',
+                    'status_ketersediaan',
+                    'latitude',
+                    'longitude'
+                )
                 ->where('id', (int) $teknisiId)
                 ->first();
 
@@ -59,11 +75,58 @@ class OrderController extends Controller
             }
         }
 
-        $orders = DB::table('orders')
+        $eligibleTechnicians = OrderBroadcastService::getEligibleOnlineTechnicians();
+        $enrichedTeknisiAktif = OrderBroadcastService::enrichTechniciansWithDistance(
+            $eligibleTechnicians,
+            $queryLat,
+            $queryLng,
+            $radiusKm
+        );
+
+        if ($teknisi) {
+            if ($teknisi->status_verifikasi !== 'disetujui') {
+                return response()->json([
+                    'success' => true,
+                    'status_verifikasi' => $teknisi->status_verifikasi,
+                    'radius_km' => $radiusKm,
+                    'message' => 'Akun teknisi Anda belum disetujui sehingga belum dapat menerima penyebaran pesanan.',
+                    'data' => [],
+                    'teknisi_aktif' => $enrichedTeknisiAktif,
+                ]);
+            }
+
+            if ($teknisi->status_ketersediaan !== 'online') {
+                return response()->json([
+                    'success' => true,
+                    'status_ketersediaan' => $teknisi->status_ketersediaan,
+                    'radius_km' => $radiusKm,
+                    'message' => 'Aktifkan status Online untuk melihat dan menerima pesanan di sekitar lokasi Anda.',
+                    'data' => [],
+                    'teknisi_aktif' => $enrichedTeknisiAktif,
+                ]);
+            }
+
+            $hasActiveOrder = DB::table('orders')
+                ->where('teknisi_id', (int) $teknisi->id)
+                ->whereIn('status', OrderBroadcastService::ACTIVE_ORDER_STATUSES)
+                ->exists();
+
+            if ($hasActiveOrder) {
+                return response()->json([
+                    'success' => true,
+                    'has_active_order' => true,
+                    'radius_km' => $radiusKm,
+                    'message' => 'Selesaikan pesanan aktif yang sedang berjalan terlebih dahulu sebelum menerima pesanan baru.',
+                    'data' => [],
+                    'teknisi_aktif' => $enrichedTeknisiAktif,
+                ]);
+            }
+        }
+
+        $candidateOrders = DB::table('orders')
             ->join('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
             ->join('layanan', 'orders.layanan_id', '=', 'layanan.id')
             ->leftJoin('unit_ac', 'orders.unit_ac_id', '=', 'unit_ac.id')
-            ->leftJoin('teknisi', 'orders.teknisi_id', '=', 'teknisi.id')
             ->select(
                 'orders.id',
                 'orders.pelanggan_id',
@@ -89,26 +152,40 @@ class OrderController extends Controller
                 'unit_ac.kapasitas_pk'
             )
             ->where('orders.status', 'menunggu_teknisi')
-            ->where(function ($q): void {
-                $q->whereNull('orders.teknisi_id')
-                    ->orWhere('teknisi.status_ketersediaan', '!=', 'nonaktif');
-            })
+            ->whereNull('orders.teknisi_id')
             ->orderByDesc('orders.id')
             ->get()
-            ->map(function (object $order): object {
-                return $this->attachEstimasiBiaya($order);
+            ->map(function (object $order) use ($eligibleTechnicians, $radiusKm): object {
+                return $this->attachEstimasiBiaya($order, $eligibleTechnicians, $radiusKm);
             });
 
-        $teknisiAktif = DB::table('teknisi')
-            ->select('id', 'nama', 'no_telepon', 'domisili_kota', 'kompetensi', 'status_ketersediaan', 'rating_rata')
-            ->where('status_verifikasi', 'disetujui')
-            ->where('status_ketersediaan', '!=', 'nonaktif')
-            ->get();
+        if ($teknisi) {
+            $orders = OrderBroadcastService::filterAndSortOrdersForTeknisi(
+                $teknisi,
+                $candidateOrders,
+                $radiusKm,
+                $queryLat,
+                $queryLng
+            );
+        } elseif (OrderBroadcastService::hasValidCoordinates($queryLat, $queryLng)) {
+            $orders = $candidateOrders
+                ->map(static fn (object $o): object => OrderBroadcastService::attachDistanceToOrder(
+                    $o,
+                    $queryLat,
+                    $queryLng,
+                    $radiusKm
+                ))
+                ->sortBy(static fn (object $o): float => $o->jarak_km ?? 999999.0)
+                ->values();
+        } else {
+            $orders = $candidateOrders;
+        }
 
         return response()->json([
             'success' => true,
+            'radius_km' => $radiusKm,
             'data' => $orders,
-            'teknisi_aktif' => $teknisiAktif,
+            'teknisi_aktif' => $enrichedTeknisiAktif,
         ]);
     }
 
@@ -202,10 +279,20 @@ class OrderController extends Controller
         });
 
         $order = $this->findOrderDetail($orderId);
+        $broadcast = $order->broadcast_info ?? OrderBroadcastService::buildOrderBroadcastSummary(
+            (float) $validated['lokasi_lat'],
+            (float) $validated['lokasi_lng']
+        );
+
+        $jumlahSiaga = (int) ($broadcast['jumlah_teknisi_siaga'] ?? 0);
+        $message = $jumlahSiaga > 0
+            ? "Pesanan berhasil dibuat. {$broadcast['status_pencarian']}"
+            : 'Pesanan berhasil dibuat, mencari teknisi online terdekat di sekitar Anda.';
 
         return response()->json([
             'success' => true,
-            'message' => 'Pesanan berhasil dibuat',
+            'message' => $message,
+            'broadcast' => $broadcast,
             'data' => $order,
         ], 201);
     }
@@ -222,6 +309,8 @@ class OrderController extends Controller
                 'message' => 'Pelanggan tidak ditemukan',
             ], 404);
         }
+
+        $eligibleTechnicians = OrderBroadcastService::getEligibleOnlineTechnicians();
 
         $orders = DB::table('orders')
             ->join('layanan', 'orders.layanan_id', '=', 'layanan.id')
@@ -253,7 +342,7 @@ class OrderController extends Controller
             ->where('orders.pelanggan_id', $id)
             ->orderByDesc('orders.id')
             ->get()
-            ->map(fn (object $o) => $this->attachEstimasiBiaya($o));
+            ->map(fn (object $o) => $this->attachEstimasiBiaya($o, $eligibleTechnicians));
 
         return response()->json([
             'success' => true,
@@ -261,7 +350,7 @@ class OrderController extends Controller
         ]);
     }
 
-    public function show(int $id): JsonResponse
+    public function show(Request $request, int $id): JsonResponse
     {
         $order = $this->findOrderDetail($id);
 
@@ -270,6 +359,43 @@ class OrderController extends Controller
                 'success' => false,
                 'message' => 'Pesanan tidak ditemukan',
             ], 404);
+        }
+
+        $radiusKm = OrderBroadcastService::resolveRadiusKm($request->query('radius_km'));
+        $queryLat = $request->query('latitude') ?? $request->query('lat');
+        $queryLng = $request->query('longitude') ?? $request->query('lng');
+
+        if (OrderBroadcastService::hasValidCoordinates($queryLat, $queryLng)) {
+            OrderBroadcastService::attachDistanceToOrder($order, $queryLat, $queryLng, $radiusKm);
+        } else {
+            $callerTeknisiId = $request->query('teknisi_id');
+            if (! $callerTeknisiId && $request->bearerToken()) {
+                $tokenData = Cache::get('auth_token_' . $request->bearerToken());
+                if (is_array($tokenData) && ($tokenData['role'] ?? '') === 'teknisi') {
+                    $callerTeknisiId = $tokenData['user_id'] ?? null;
+                }
+            }
+
+            $targetTeknisiId = $callerTeknisiId ?: ($order->teknisi_id ?? null);
+            if ($targetTeknisiId) {
+                $latestTrack = DB::table('tracking_log')
+                    ->select('latitude', 'longitude')
+                    ->where('order_id', $order->id)
+                    ->orderByDesc('id')
+                    ->first();
+
+                if ($latestTrack && OrderBroadcastService::hasValidCoordinates($latestTrack->latitude, $latestTrack->longitude)) {
+                    OrderBroadcastService::attachDistanceToOrder($order, $latestTrack->latitude, $latestTrack->longitude, $radiusKm);
+                } else {
+                    $techCoord = DB::table('teknisi')
+                        ->select('latitude', 'longitude')
+                        ->where('id', (int) $targetTeknisiId)
+                        ->first();
+                    if ($techCoord && OrderBroadcastService::hasValidCoordinates($techCoord->latitude, $techCoord->longitude)) {
+                        OrderBroadcastService::attachDistanceToOrder($order, $techCoord->latitude, $techCoord->longitude, $radiusKm);
+                    }
+                }
+            }
         }
 
         return response()->json([
@@ -318,6 +444,22 @@ class OrderController extends Controller
             ], 403);
         }
 
+        if ($teknisi && $teknisi->status_verifikasi !== 'disetujui') {
+            return response()->json([
+                'success' => false,
+                'status_verifikasi' => $teknisi->status_verifikasi,
+                'message' => 'Akun teknisi Anda belum terverifikasi sehingga belum dapat menerima pesanan.',
+            ], 403);
+        }
+
+        if ($teknisi && $teknisi->status_ketersediaan !== 'online') {
+            return response()->json([
+                'success' => false,
+                'status_ketersediaan' => $teknisi->status_ketersediaan,
+                'message' => 'Aktifkan status Online terlebih dahulu sebelum menerima pesanan.',
+            ], 422);
+        }
+
         $result = DB::transaction(function () use ($id, $teknisiId, $request): string {
             $order = DB::table('orders')
                 ->select('id', 'status', 'teknisi_id')
@@ -329,7 +471,7 @@ class OrderController extends Controller
                 return 'not_found';
             }
 
-            if ($order->status !== 'menunggu_teknisi') {
+            if ($order->status !== 'menunggu_teknisi' || $order->teknisi_id !== null) {
                 return 'conflict';
             }
 
@@ -793,8 +935,11 @@ class OrderController extends Controller
         return $order ? $this->attachEstimasiBiaya($order) : null;
     }
 
-    private function attachEstimasiBiaya(object $order): object
-    {
+    private function attachEstimasiBiaya(
+        object $order,
+        ?Collection $eligibleTechnicians = null,
+        float $radiusKm = OrderBroadcastService::DEFAULT_RADIUS_KM
+    ): object {
         $order->estimasi_biaya = (float) (
             $order->biaya_final
             ?? $order->biaya_utama
@@ -828,6 +973,27 @@ class OrderController extends Controller
 
         $order->sudah_dinilai = (bool) $rating;
         $order->rating = $rating;
+
+        if (($order->status ?? '') === 'menunggu_teknisi') {
+            $broadcast = OrderBroadcastService::buildOrderBroadcastSummary(
+                $order->lokasi_lat ?? null,
+                $order->lokasi_lng ?? null,
+                $radiusKm,
+                $eligibleTechnicians
+            );
+
+            $order->broadcast_info = $broadcast;
+            $order->radius_broadcast_km = $broadcast['radius_km'];
+            $order->jumlah_teknisi_siaga = $broadcast['jumlah_teknisi_siaga'];
+            $order->jarak_terdekat_km = $broadcast['jarak_terdekat_km'];
+            $order->jarak_km = $order->jarak_km ?? $broadcast['jarak_terdekat_km'];
+            $order->estimasi_eta_menit = $broadcast['estimasi_eta_menit'];
+            $order->estimasi_eta = $broadcast['estimasi_eta'];
+            $order->status_pencarian = $broadcast['status_pencarian'];
+            $order->teknisi_terdekat = $broadcast['teknisi_terdekat'];
+        } else {
+            $order->jarak_km = $order->jarak_km ?? null;
+        }
 
         return $order;
     }

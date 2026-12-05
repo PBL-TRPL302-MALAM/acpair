@@ -36,6 +36,58 @@ class UnitAcController extends Controller
             ->orderByDesc('id')
             ->get();
 
+        $unitIds = $units->pluck('id')->all();
+        $ordersByUnit = collect();
+        if (! empty($unitIds)) {
+            $ordersByUnit = DB::table('orders')
+                ->leftJoin('layanan', 'orders.layanan_id', '=', 'layanan.id')
+                ->leftJoin('teknisi', 'orders.teknisi_id', '=', 'teknisi.id')
+                ->select(
+                    'orders.id',
+                    'orders.unit_ac_id',
+                    'orders.layanan_id',
+                    'layanan.nama_layanan',
+                    'teknisi.nama as nama_teknisi',
+                    'orders.jadwal',
+                    'orders.status',
+                    'orders.biaya_final',
+                    'orders.biaya_utama',
+                    'orders.created_at'
+                )
+                ->where('orders.pelanggan_id', $id)
+                ->whereIn('orders.unit_ac_id', $unitIds)
+                ->orderByDesc('orders.id')
+                ->get()
+                ->groupBy('unit_ac_id');
+        }
+
+        $units = $units->map(function (object $unit) use ($ordersByUnit): object {
+            $history = ($ordersByUnit->get($unit->id) ?? collect())
+                ->map(static function (object $order): object {
+                    return (object) [
+                        'id' => $order->id,
+                        'nama_layanan' => $order->nama_layanan,
+                        'nama_teknisi' => $order->nama_teknisi,
+                        'jadwal' => $order->jadwal,
+                        'status' => $order->status,
+                        'biaya_final' => (float) ($order->biaya_final ?? $order->biaya_utama ?? 0),
+                        'created_at' => $order->created_at,
+                    ];
+                })
+                ->values();
+
+            $completedHistory = $history->where('status', 'selesai')->values();
+            $latestCompleted = $completedHistory->first();
+
+            $unit->total_servis = $completedHistory->count();
+            $unit->terakhir_servis = $latestCompleted
+                ? ($latestCompleted->jadwal ?? $latestCompleted->created_at)
+                : null;
+            $unit->riwayat_perawatan = $history->all();
+
+            return $unit;
+        });
+
         return response()->json([
             'success' => true,
             'data' => $units,
