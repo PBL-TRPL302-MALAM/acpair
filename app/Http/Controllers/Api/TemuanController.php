@@ -23,7 +23,22 @@ class TemuanController extends Controller
             ], 404);
         }
 
-        $temuan = DB::table('temuan_tambahan')
+        $temuan = self::fetchByOrderId($id);
+
+        return response()->json([
+            'success' => true,
+            'data' => $temuan,
+        ]);
+    }
+
+    /**
+     * Mengambil daftar temuan tambahan terbaru langsung dari database untuk sebuah pesanan.
+     *
+     * @return array<int, object>
+     */
+    public static function fetchByOrderId(int $orderId): array
+    {
+        return DB::table('temuan_tambahan')
             ->select(
                 'id',
                 'order_id',
@@ -35,14 +50,20 @@ class TemuanController extends Controller
                 'status_pembayaran',
                 'created_at'
             )
-            ->where('order_id', $id)
+            ->where('order_id', $orderId)
             ->orderBy('id')
-            ->get();
+            ->get()
+            ->map(static function (object $item): object {
+                $item->id = (int) $item->id;
+                $item->order_id = (int) $item->order_id;
+                $item->teknisi_id = $item->teknisi_id !== null ? (int) $item->teknisi_id : null;
+                $item->estimasi_biaya = (float) ($item->estimasi_biaya ?? 0);
+                $item->status_approval = (string) ($item->status_approval ?: 'menunggu');
+                $item->status_pembayaran = (string) ($item->status_pembayaran ?: 'belum_dibayar');
 
-        return response()->json([
-            'success' => true,
-            'data' => $temuan,
-        ]);
+                return $item;
+            })
+            ->all();
     }
 
     public function store(Request $request, int $id): JsonResponse
@@ -153,13 +174,21 @@ class TemuanController extends Controller
 
     public function respon(Request $request, int $id): JsonResponse
     {
+        if (! $request->has('status_approval') && $request->has('status')) {
+            $request->merge([
+                'status_approval' => $request->input('status'),
+            ]);
+        }
+
         $validated = $request->validate([
-            'status_approval' => ['required', 'in:disetujui,ditolak'],
+            'status_approval' => ['required', 'string', 'in:disetujui,ditolak'],
         ]);
 
-        $result = DB::transaction(function () use ($id, $validated, $request): ?array {
+        $newStatus = strtolower(trim($validated['status_approval']));
+
+        $result = DB::transaction(function () use ($id, $newStatus, $request): ?array {
             $temuan = DB::table('temuan_tambahan')
-                ->select('id', 'order_id', 'teknisi_id', 'status_approval')
+                ->select('id', 'order_id', 'teknisi_id', 'estimasi_biaya', 'status_approval', 'status_pembayaran')
                 ->where('id', $id)
                 ->lockForUpdate()
                 ->first();
@@ -169,28 +198,42 @@ class TemuanController extends Controller
             }
 
             $order = DB::table('orders')
-                ->select('id', 'pelanggan_id', 'biaya_utama', 'biaya_tambahan_total', 'biaya_final')
-                ->where('id', $temuan->order_id)
+                ->leftJoin('layanan', 'orders.layanan_id', '=', 'layanan.id')
+                ->select(
+                    'orders.id',
+                    'orders.pelanggan_id',
+                    'orders.biaya_utama',
+                    'orders.biaya_tambahan_total',
+                    'orders.biaya_final',
+                    'layanan.harga as harga_layanan'
+                )
+                ->where('orders.id', $temuan->order_id)
                 ->lockForUpdate()
                 ->first();
 
+            $temuanUpdate = [
+                'status_approval' => $newStatus,
+            ];
+            if ($newStatus === 'ditolak' && $temuan->status_pembayaran !== 'sudah_dibayar') {
+                $temuanUpdate['status_pembayaran'] = 'belum_dibayar';
+            }
+
             DB::table('temuan_tambahan')
                 ->where('id', $id)
-                ->update([
-                    'status_approval' => $validated['status_approval'],
-                ]);
+                ->update($temuanUpdate);
 
             $biayaTambahanTotal = (float) DB::table('temuan_tambahan')
                 ->where('order_id', $temuan->order_id)
                 ->where('status_approval', 'disetujui')
                 ->sum('estimasi_biaya');
 
-            $biayaUtama = (float) ($order->biaya_utama ?? 0);
+            $biayaUtama = (float) ($order->biaya_utama ?? $order->harga_layanan ?? 0);
             $biayaFinal = $biayaUtama + $biayaTambahanTotal;
 
             DB::table('orders')
                 ->where('id', $temuan->order_id)
                 ->update([
+                    'biaya_utama' => $biayaUtama,
                     'biaya_tambahan_total' => $biayaTambahanTotal,
                     'biaya_final' => $biayaFinal,
                 ]);
@@ -204,11 +247,14 @@ class TemuanController extends Controller
                 objectId: $id,
                 result: AuditLogger::RESULT_SUCCESS,
                 statusCode: 200,
-                keterangan: "objek=temuan_tambahan#{$id}; hasil=berhasil; ket=Respon temuan tambahan menjadi {$validated['status_approval']} pada orders#{$temuan->order_id} (biaya_tambahan_total: {$biayaTambahanTotal}, biaya_final: {$biayaFinal})",
+                keterangan: "objek=temuan_tambahan#{$id}; hasil=berhasil; ket=Respon temuan tambahan menjadi {$newStatus} pada orders#{$temuan->order_id} (biaya_tambahan_total: {$biayaTambahanTotal}, biaya_final: {$biayaFinal})",
                 details: [
                     'order_id' => (int) $temuan->order_id,
+                    'teknisi_id' => $temuan->teknisi_id !== null ? (int) $temuan->teknisi_id : null,
+                    'pelanggan_id' => isset($order->pelanggan_id) ? (int) $order->pelanggan_id : null,
+                    'estimasi_biaya' => (float) ($temuan->estimasi_biaya ?? 0),
                     'status_approval_from' => $temuan->status_approval,
-                    'status_approval_to' => $validated['status_approval'],
+                    'status_approval_to' => $newStatus,
                     'biaya_tambahan_total' => $biayaTambahanTotal,
                     'biaya_final' => $biayaFinal,
                 ],
@@ -216,7 +262,7 @@ class TemuanController extends Controller
             );
 
             return [
-                'order_id' => $temuan->order_id,
+                'order_id' => (int) $temuan->order_id,
                 'biaya_utama' => $biayaUtama,
                 'biaya_tambahan_total' => $biayaTambahanTotal,
                 'biaya_final' => $biayaFinal,
@@ -246,6 +292,12 @@ class TemuanController extends Controller
             ->first();
 
         if ($updatedTemuan) {
+            $updatedTemuan->id = (int) $updatedTemuan->id;
+            $updatedTemuan->order_id = (int) $updatedTemuan->order_id;
+            $updatedTemuan->teknisi_id = $updatedTemuan->teknisi_id !== null ? (int) $updatedTemuan->teknisi_id : null;
+            $updatedTemuan->estimasi_biaya = (float) ($updatedTemuan->estimasi_biaya ?? 0);
+            $updatedTemuan->status_approval = (string) ($updatedTemuan->status_approval ?: 'menunggu');
+            $updatedTemuan->status_pembayaran = (string) ($updatedTemuan->status_pembayaran ?: 'belum_dibayar');
             $updatedTemuan->biaya_utama = $result['biaya_utama'];
             $updatedTemuan->biaya_tambahan_total = $result['biaya_tambahan_total'];
             $updatedTemuan->biaya_final = $result['biaya_final'];

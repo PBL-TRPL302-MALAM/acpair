@@ -48,6 +48,8 @@ Route::prefix('orders')->group(function (): void {
     Route::post('/', [OrderController::class, 'store']);
     Route::get('/{id}', [OrderController::class, 'show'])
         ->whereNumber('id');
+    Route::get('/{id}/tracking', [OrderController::class, 'tracking'])
+        ->whereNumber('id');
     Route::post('/{id}/terima', [OrderController::class, 'terima'])
         ->whereNumber('id');
     Route::patch('/{id}/status', [OrderController::class, 'updateStatus'])
@@ -62,7 +64,7 @@ Route::prefix('orders')->group(function (): void {
         ->whereNumber('id');
 });
 
-Route::patch('/temuan/{id}/respon', [TemuanController::class, 'respon'])
+Route::match(['patch', 'put', 'post'], '/temuan/{id}/respon', [TemuanController::class, 'respon'])
     ->whereNumber('id');
 
 Route::prefix('teknisi')->group(function (): void {

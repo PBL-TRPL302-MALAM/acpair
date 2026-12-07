@@ -659,6 +659,10 @@ class TeknisiController extends Controller
                 $order->rating = null;
             }
 
+            $temuanList = TemuanController::fetchByOrderId((int) $order->id);
+            $order->temuan_tambahan = $temuanList;
+            $order->temuan = $temuanList;
+
             return $order;
         };
 
@@ -860,6 +864,10 @@ class TeknisiController extends Controller
             } else {
                 $order->rating = null;
             }
+
+            $temuanList = TemuanController::fetchByOrderId((int) $order->id);
+            $order->temuan_tambahan = $temuanList;
+            $order->temuan = $temuanList;
 
             return $order;
         };

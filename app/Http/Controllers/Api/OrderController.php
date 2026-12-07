@@ -404,6 +404,95 @@ class OrderController extends Controller
         ]);
     }
 
+    public function tracking(int $id): JsonResponse
+    {
+        $order = DB::table('orders')
+            ->leftJoin('teknisi', 'orders.teknisi_id', '=', 'teknisi.id')
+            ->select(
+                'orders.id',
+                'orders.status',
+                'orders.teknisi_id',
+                'orders.lokasi_lat',
+                'orders.lokasi_lng',
+                'orders.alamat_detail',
+                'teknisi.nama as nama_teknisi',
+                'teknisi.latitude as tech_lat',
+                'teknisi.longitude as tech_lng'
+            )
+            ->where('orders.id', $id)
+            ->first();
+
+        if (! $order) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Pesanan tidak ditemukan',
+            ], 404);
+        }
+
+        $latestTrack = DB::table('tracking_log')
+            ->select('latitude', 'longitude', 'waktu')
+            ->where('order_id', $id)
+            ->orderByDesc('id')
+            ->first();
+
+        $techLat = null;
+        $techLng = null;
+        $updatedAt = null;
+
+        if (
+            $latestTrack
+            && OrderBroadcastService::hasValidCoordinates($latestTrack->latitude, $latestTrack->longitude)
+        ) {
+            $techLat = (float) $latestTrack->latitude;
+            $techLng = (float) $latestTrack->longitude;
+            $updatedAt = $latestTrack->waktu !== null ? (string) $latestTrack->waktu : now()->toDateTimeString();
+        } elseif (OrderBroadcastService::hasValidCoordinates($order->tech_lat, $order->tech_lng)) {
+            $techLat = (float) $order->tech_lat;
+            $techLng = (float) $order->tech_lng;
+            $updatedAt = now()->toDateTimeString();
+        }
+
+        $pelangganLat = OrderBroadcastService::hasValidCoordinates($order->lokasi_lat, $order->lokasi_lng)
+            ? (float) $order->lokasi_lat
+            : null;
+        $pelangganLng = OrderBroadcastService::hasValidCoordinates($order->lokasi_lat, $order->lokasi_lng)
+            ? (float) $order->lokasi_lng
+            : null;
+
+        $jarakKm = null;
+        $etaMenit = null;
+        $etaLabel = null;
+
+        if ($techLat !== null && $techLng !== null && $pelangganLat !== null && $pelangganLng !== null) {
+            $jarakKm = OrderBroadcastService::calculateHaversineKm(
+                $techLat,
+                $techLng,
+                $pelangganLat,
+                $pelangganLng
+            );
+            $etaMenit = OrderBroadcastService::estimateEtaMinutes($jarakKm);
+            $etaLabel = OrderBroadcastService::formatEtaLabel($etaMenit);
+        }
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'order_id' => (int) $order->id,
+                'status' => $order->status,
+                'teknisi_id' => $order->teknisi_id !== null ? (int) $order->teknisi_id : null,
+                'nama_teknisi' => $order->nama_teknisi,
+                'teknisi_lat' => $techLat,
+                'teknisi_lng' => $techLng,
+                'pelanggan_lat' => $pelangganLat,
+                'pelanggan_lng' => $pelangganLng,
+                'jarak_km' => $jarakKm,
+                'estimasi_eta_menit' => $etaMenit,
+                'estimasi_eta' => $etaLabel,
+                'updated_at' => $updatedAt,
+            ],
+        ]);
+    }
+
     public function terima(Request $request, int $id): JsonResponse
     {
         $validated = $request->validate([
@@ -973,6 +1062,10 @@ class OrderController extends Controller
 
         $order->sudah_dinilai = (bool) $rating;
         $order->rating = $rating;
+
+        $temuanList = TemuanController::fetchByOrderId((int) $order->id);
+        $order->temuan_tambahan = $temuanList;
+        $order->temuan = $temuanList;
 
         if (($order->status ?? '') === 'menunggu_teknisi') {
             $broadcast = OrderBroadcastService::buildOrderBroadcastSummary(
