@@ -27,6 +27,10 @@ class PelangganController extends Controller
 
     public function showProfil(Request $request, int $id): JsonResponse
     {
+        if ($denied = $this->ensureOwner($request, 'pelanggan', $id, 'pelanggan')) {
+            return $denied;
+        }
+
         $pelanggan = DB::table('pelanggan')
             ->select(
                 'id',
@@ -67,6 +71,10 @@ class PelangganController extends Controller
 
     public function updateProfil(Request $request, int $id): JsonResponse
     {
+        if ($denied = $this->ensureOwner($request, 'pelanggan', $id, 'pelanggan')) {
+            return $denied;
+        }
+
         $validated = $request->validate([
             'nama' => ['sometimes', 'nullable', 'string', 'max:255'],
             'alamat_detail' => ['sometimes', 'nullable', 'string'],
@@ -185,6 +193,10 @@ class PelangganController extends Controller
 
     public function uploadFotoProfil(Request $request, int $id): JsonResponse
     {
+        if ($denied = $this->ensureOwner($request, 'pelanggan', $id, 'pelanggan')) {
+            return $denied;
+        }
+
         $exists = DB::table('pelanggan')
             ->where('id', $id)
             ->exists();
@@ -277,6 +289,28 @@ class PelangganController extends Controller
 
     public function showFotoProfil(Request $request, int $id): Response
     {
+        $isAdmin = $request->hasSession() && $request->session()->has('admin_id');
+        $authRole = $this->authRole($request);
+        $authUserId = $this->authUserId($request);
+
+        $isOwnerPelanggan = $authRole === 'pelanggan' && $authUserId === $id;
+        $isAssignedTeknisi = $authRole === 'teknisi'
+            && $authUserId !== null
+            && DB::table('orders')
+                ->where('pelanggan_id', $id)
+                ->where('teknisi_id', $authUserId)
+                ->exists();
+
+        if (! $isAdmin && ! $isOwnerPelanggan && ! $isAssignedTeknisi) {
+            $this->recordDeniedPhotoAccess($request, $id, 'unauthorized_profile_photo_access');
+
+            return response()->json([
+                'success' => false,
+                'code' => 'FORBIDDEN_ACCESS',
+                'message' => 'Anda tidak memiliki izin untuk mengakses foto profil ini.',
+            ], 403);
+        }
+
         $pelanggan = DB::table('pelanggan')
             ->select('id', 'nama', 'foto_profil')
             ->where('id', $id)

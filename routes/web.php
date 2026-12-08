@@ -15,19 +15,20 @@ Route::get('/acpair', [LandingController::class, 'index'])->name('landing');
 Route::prefix('admin')->name('admin.')->group(function (): void {
     // Rute Autentikasi Admin (Publik)
     Route::get('/login', [AdminAuthController::class, 'showLogin'])->name('login');
-    Route::post('/login', [AdminAuthController::class, 'login'])->name('login.submit');
+    Route::post('/login', [AdminAuthController::class, 'login'])
+        ->middleware('throttle:5,1')
+        ->name('login.submit');
     Route::post('/logout', [AdminAuthController::class, 'logout'])->name('logout');
 
-    // Rute penyajian dokumen verifikasi teknisi & foto profil pelanggan dari storage/app/private
-    Route::get('/teknisi/{id}/dokumen/{index?}', [TeknisiVerifikasiController::class, 'dokumen'])
-        ->whereNumber('id')
-        ->name('teknisi.dokumen');
-    Route::get('/pelanggan/{id}/foto-profil', [PelangganController::class, 'showFotoProfil'])
-        ->whereNumber('id')
-        ->name('pelanggan.foto-profil');
-
-    // Seluruh rute portal Admin dilindungi oleh session middleware AdminAuthMiddleware
+    // Seluruh rute portal Admin (termasuk berkas privat) dilindungi oleh session middleware AdminAuthMiddleware
     Route::middleware(AdminAuthMiddleware::class)->group(function (): void {
+        Route::get('/teknisi/{id}/dokumen/{index?}', [TeknisiVerifikasiController::class, 'dokumen'])
+            ->whereNumber('id')
+            ->name('teknisi.dokumen');
+        Route::get('/pelanggan/{id}/foto-profil', [PelangganController::class, 'showFotoProfil'])
+            ->whereNumber('id')
+            ->name('pelanggan.foto-profil');
+
         Route::get('/dashboard', [AdminPortalController::class, 'dashboard'])
             ->name('dashboard');
 

@@ -15,8 +15,12 @@ use Illuminate\Validation\Rule;
 
 class TeknisiController extends Controller
 {
-    public function showProfil(int $id): JsonResponse
+    public function showProfil(Request $request, int $id): JsonResponse
     {
+        if ($denied = $this->ensureOwner($request, 'teknisi', $id, 'teknisi')) {
+            return $denied;
+        }
+
         $teknisi = DB::table('teknisi')
             ->select(
                 'id',
@@ -76,6 +80,10 @@ class TeknisiController extends Controller
 
     public function updateProfil(Request $request, int $id): JsonResponse
     {
+        if ($denied = $this->ensureOwner($request, 'teknisi', $id, 'teknisi')) {
+            return $denied;
+        }
+
         $teknisi = DB::table('teknisi')
             ->where('id', $id)
             ->first();
@@ -185,6 +193,10 @@ class TeknisiController extends Controller
 
     public function updatePin(Request $request, int $id): JsonResponse
     {
+        if ($denied = $this->ensureOwner($request, 'teknisi', $id, 'teknisi')) {
+            return $denied;
+        }
+
         $teknisi = DB::table('teknisi')
             ->select('id', 'no_telepon', 'pin_hash')
             ->where('id', $id)
@@ -368,6 +380,10 @@ class TeknisiController extends Controller
 
     public function uploadDokumen(Request $request, int $id): JsonResponse
     {
+        if ($denied = $this->ensureOwner($request, 'teknisi', $id, 'teknisi')) {
+            return $denied;
+        }
+
         $request->validate([
             'dokumen_verifikasi' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:5120'],
             'dokumen_pendukung' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:5120'],
@@ -524,6 +540,10 @@ class TeknisiController extends Controller
 
     public function dashboard(Request $request, int $id): JsonResponse
     {
+        if ($denied = $this->ensureOwner($request, 'teknisi', $id, 'teknisi')) {
+            return $denied;
+        }
+
         $teknisi = DB::table('teknisi')
             ->select(
                 'id',
@@ -746,8 +766,12 @@ class TeknisiController extends Controller
         ]);
     }
 
-    public function orders(int $id): JsonResponse
+    public function orders(Request $request, int $id): JsonResponse
     {
+        if ($denied = $this->ensureOwner($request, 'teknisi', $id, 'teknisi')) {
+            return $denied;
+        }
+
         $teknisi = DB::table('teknisi')
             ->select('id', 'nama', 'rating_rata', 'status_ketersediaan')
             ->where('id', $id)
@@ -912,13 +936,17 @@ class TeknisiController extends Controller
         ]);
     }
 
-    public function riwayat(int $id): JsonResponse
+    public function riwayat(Request $request, int $id): JsonResponse
     {
-        return $this->orders($id);
+        return $this->orders($request, $id);
     }
 
-    public function rating(int $id): JsonResponse
+    public function rating(Request $request, int $id): JsonResponse
     {
+        if ($denied = $this->ensureOwner($request, 'teknisi', $id, 'teknisi')) {
+            return $denied;
+        }
+
         $teknisi = DB::table('teknisi')
             ->select('id', 'nama', 'rating_rata')
             ->where('id', $id)
@@ -996,6 +1024,10 @@ class TeknisiController extends Controller
 
     public function updateStatus(Request $request, int $id): JsonResponse
     {
+        if ($denied = $this->ensureOwner($request, 'teknisi', $id, 'teknisi')) {
+            return $denied;
+        }
+
         $validated = $request->validate([
             'status_ketersediaan' => ['required', 'in:online,offline,nonaktif'],
             'latitude' => ['nullable', 'numeric', 'between:-90,90'],

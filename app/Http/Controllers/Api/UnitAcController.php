@@ -10,8 +10,12 @@ use Illuminate\Support\Facades\DB;
 
 class UnitAcController extends Controller
 {
-    public function index(int $id): JsonResponse
+    public function index(Request $request, int $id): JsonResponse
     {
+        if ($denied = $this->ensureOwner($request, 'pelanggan', $id, 'unit_ac')) {
+            return $denied;
+        }
+
         $exists = DB::table('pelanggan')
             ->where('id', $id)
             ->exists();
@@ -96,6 +100,10 @@ class UnitAcController extends Controller
 
     public function store(Request $request, int $id): JsonResponse
     {
+        if ($denied = $this->ensureOwner($request, 'pelanggan', $id, 'unit_ac')) {
+            return $denied;
+        }
+
         $exists = DB::table('pelanggan')
             ->where('id', $id)
             ->exists();

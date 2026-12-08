@@ -39,6 +39,10 @@ class NotificationController extends Controller
         $role = $validated['role'];
         $userId = (int) $validated['user_id'];
 
+        if ($denied = $this->ensureOwner($request, $role, $userId, 'notifications', $userId)) {
+            return $denied;
+        }
+
         $notifications = [];
 
         if ($role === 'pelanggan') {

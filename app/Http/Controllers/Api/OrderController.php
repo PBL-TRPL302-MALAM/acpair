@@ -15,16 +15,25 @@ use Illuminate\Validation\Rule;
 
 class OrderController extends Controller
 {
+    private const ALLOWED_STATUS_TRANSITIONS = [
+        'menunggu_teknisi' => ['dibatalkan'],
+        'diterima' => ['menuju_lokasi', 'dibatalkan'],
+        'menuju_lokasi' => ['dikerjakan', 'dibatalkan'],
+        'dikerjakan' => ['selesai'],
+        'selesai' => [],
+        'dibatalkan' => [],
+    ];
+
     public function available(Request $request): JsonResponse
     {
-        $teknisiId = $request->query('teknisi_id') ?? $request->input('teknisi_id');
+        $authTeknisiId = $this->authUserId($request);
+        $requestedTeknisiId = $request->query('teknisi_id') ?? $request->input('teknisi_id');
 
-        if (! $teknisiId && $request->bearerToken()) {
-            $tokenData = Cache::get('auth_token_' . $request->bearerToken());
-            if (is_array($tokenData) && ($tokenData['role'] ?? '') === 'teknisi') {
-                $teknisiId = $tokenData['user_id'] ?? null;
-            }
+        if ($requestedTeknisiId !== null && $requestedTeknisiId !== '' && (int) $requestedTeknisiId !== $authTeknisiId) {
+            return $this->forbiddenResponse($request, 'orders', null, 'teknisi_id_mismatch');
         }
+
+        $teknisiId = $authTeknisiId;
 
         $radiusKm = OrderBroadcastService::resolveRadiusKm(
             $request->query('radius_km') ?? $request->input('radius_km')
@@ -208,6 +217,10 @@ class OrderController extends Controller
             'metode_pembayaran' => ['nullable', 'string', 'max:20'],
         ]);
 
+        if ($denied = $this->ensureOwner($request, 'pelanggan', (int) $validated['pelanggan_id'], 'orders')) {
+            return $denied;
+        }
+
         $layanan = DB::table('layanan')
             ->select('id', 'nama_layanan', 'harga')
             ->where('id', $validated['layanan_id'])
@@ -297,8 +310,12 @@ class OrderController extends Controller
         ], 201);
     }
 
-    public function indexByPelanggan(int $id): JsonResponse
+    public function indexByPelanggan(Request $request, int $id): JsonResponse
     {
+        if ($denied = $this->ensureOwner($request, 'pelanggan', $id, 'orders')) {
+            return $denied;
+        }
+
         $exists = DB::table('pelanggan')
             ->where('id', $id)
             ->exists();
@@ -361,6 +378,18 @@ class OrderController extends Controller
             ], 404);
         }
 
+        $authRole = $this->authRole($request);
+        $authUserId = $this->authUserId($request);
+        $isOwnerPelanggan = $authRole === 'pelanggan' && (int) $order->pelanggan_id === $authUserId;
+        $isAssignedOrAvailableTeknisi = $authRole === 'teknisi' && (
+            (int) ($order->teknisi_id ?? 0) === $authUserId
+            || ($order->status === 'menunggu_teknisi' && $order->teknisi_id === null)
+        );
+
+        if (! $isOwnerPelanggan && ! $isAssignedOrAvailableTeknisi) {
+            return $this->forbiddenResponse($request, 'orders', $id);
+        }
+
         $radiusKm = OrderBroadcastService::resolveRadiusKm($request->query('radius_km'));
         $queryLat = $request->query('latitude') ?? $request->query('lat');
         $queryLng = $request->query('longitude') ?? $request->query('lng');
@@ -404,12 +433,13 @@ class OrderController extends Controller
         ]);
     }
 
-    public function tracking(int $id): JsonResponse
+    public function tracking(Request $request, int $id): JsonResponse
     {
         $order = DB::table('orders')
             ->leftJoin('teknisi', 'orders.teknisi_id', '=', 'teknisi.id')
             ->select(
                 'orders.id',
+                'orders.pelanggan_id',
                 'orders.status',
                 'orders.teknisi_id',
                 'orders.lokasi_lat',
@@ -427,6 +457,15 @@ class OrderController extends Controller
                 'success' => false,
                 'message' => 'Pesanan tidak ditemukan',
             ], 404);
+        }
+
+        $authRole = $this->authRole($request);
+        $authUserId = $this->authUserId($request);
+        $isAuthorized = ($authRole === 'pelanggan' && (int) $order->pelanggan_id === $authUserId)
+            || ($authRole === 'teknisi' && (int) ($order->teknisi_id ?? 0) === $authUserId);
+
+        if (! $isAuthorized) {
+            return $this->forbiddenResponse($request, 'orders', $id);
         }
 
         $latestTrack = DB::table('tracking_log')
@@ -498,6 +537,10 @@ class OrderController extends Controller
         $validated = $request->validate([
             'teknisi_id' => ['required', 'integer', 'exists:teknisi,id'],
         ]);
+
+        if ($denied = $this->ensureOwner($request, 'teknisi', (int) $validated['teknisi_id'], 'orders', $id)) {
+            return $denied;
+        }
 
         $teknisiId = (int) $validated['teknisi_id'];
 
@@ -640,8 +683,10 @@ class OrderController extends Controller
 
         $hasCoords = isset($validated['latitude'], $validated['longitude']);
         $now = now();
+        $authRole = $this->authRole($request);
+        $authUserId = $this->authUserId($request);
 
-        $found = DB::transaction(function () use ($id, $validated, $hasCoords, $now, $request): bool {
+        $outcome = DB::transaction(function () use ($id, $validated, $hasCoords, $now, $authRole, $authUserId, $request): array {
             $order = DB::table('orders')
                 ->select('id', 'pelanggan_id', 'teknisi_id', 'status')
                 ->where('id', $id)
@@ -649,10 +694,28 @@ class OrderController extends Controller
                 ->first();
 
             if (! $order) {
-                return false;
+                return ['status' => 'not_found'];
             }
 
-            $previousStatus = $order->status;
+            $isAuthorizedTeknisi = $authRole === 'teknisi' && (int) ($order->teknisi_id ?? 0) === $authUserId;
+            $isAuthorizedPelangganCancel = $authRole === 'pelanggan'
+                && (int) $order->pelanggan_id === $authUserId
+                && $validated['status'] === 'dibatalkan';
+
+            if (! $isAuthorizedTeknisi && ! $isAuthorizedPelangganCancel) {
+                return ['status' => 'forbidden'];
+            }
+
+            $previousStatus = (string) $order->status;
+            $allowedNext = self::ALLOWED_STATUS_TRANSITIONS[$previousStatus] ?? [];
+
+            if (! in_array($validated['status'], $allowedNext, true)) {
+                return [
+                    'status' => 'invalid_transition',
+                    'from' => $previousStatus,
+                    'to' => $validated['status'],
+                ];
+            }
 
             DB::table('orders')
                 ->where('id', $id)
@@ -669,8 +732,8 @@ class OrderController extends Controller
                 ]);
             }
 
-            $aktorTipe = $order->teknisi_id !== null ? 'teknisi' : 'pelanggan';
-            $aktorId = $order->teknisi_id ?? $order->pelanggan_id;
+            $aktorTipe = $authRole ?? ($order->teknisi_id !== null ? 'teknisi' : 'pelanggan');
+            $aktorId = $authUserId ?? ($order->teknisi_id ?? $order->pelanggan_id);
 
             AuditLogger::record(
                 aktorTipe: $aktorTipe,
@@ -691,14 +754,26 @@ class OrderController extends Controller
                 createdAt: $now
             );
 
-            return true;
+            return ['status' => 'ok'];
         });
 
-        if (! $found) {
+        if ($outcome['status'] === 'not_found') {
             return response()->json([
                 'success' => false,
                 'message' => 'Pesanan tidak ditemukan',
             ], 404);
+        }
+
+        if ($outcome['status'] === 'forbidden') {
+            return $this->forbiddenResponse($request, 'orders', $id);
+        }
+
+        if ($outcome['status'] === 'invalid_transition') {
+            return response()->json([
+                'success' => false,
+                'code' => 'INVALID_STATUS_TRANSITION',
+                'message' => "Transisi status dari '{$outcome['from']}' ke '{$outcome['to']}' tidak diizinkan.",
+            ], 422);
         }
 
         return response()->json([
@@ -718,6 +793,8 @@ class OrderController extends Controller
         $dikonfirmasiOleh = isset($validated['dikonfirmasi_oleh'])
             ? (int) $validated['dikonfirmasi_oleh']
             : null;
+        $authRole = $this->authRole($request);
+        $authUserId = $this->authUserId($request);
         $transactionId = 'TRX-' . time();
         $now = now();
 
@@ -725,6 +802,8 @@ class OrderController extends Controller
             $id,
             $validated,
             $dikonfirmasiOleh,
+            $authRole,
+            $authUserId,
             $transactionId,
             $now,
             $request
@@ -744,6 +823,15 @@ class OrderController extends Controller
 
             if (! $order) {
                 return ['status' => 'not_found'];
+            }
+
+            $isOwnerPelanggan = $authRole === 'pelanggan' && (int) $order->pelanggan_id === $authUserId;
+            $isAssignedTeknisi = $authRole === 'teknisi'
+                && (int) ($order->teknisi_id ?? 0) === $authUserId
+                && ($dikonfirmasiOleh === null || $dikonfirmasiOleh === $authUserId);
+
+            if (! $isOwnerPelanggan && ! $isAssignedTeknisi) {
+                return ['status' => 'forbidden'];
             }
 
             // Cek apakah sudah ada pembayaran settlement untuk order ini
@@ -823,6 +911,10 @@ class OrderController extends Controller
             ], 404);
         }
 
+        if ($result['status'] === 'forbidden') {
+            return $this->forbiddenResponse($request, 'orders', $id);
+        }
+
         $pembayaranId = $result['pembayaran_id'];
         $alreadyPaid = ($result['status'] === 'already_paid');
 
@@ -863,6 +955,10 @@ class OrderController extends Controller
                 'success' => false,
                 'message' => 'Pesanan tidak ditemukan',
             ], 404);
+        }
+
+        if ($denied = $this->ensureOwner($request, 'pelanggan', (int) $order->pelanggan_id, 'orders', $id)) {
+            return $denied;
         }
 
         $alreadyRated = DB::table('rating_ulasan')

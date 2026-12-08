@@ -248,6 +248,28 @@ class TeknisiVerifikasiController extends Controller
      */
     public function dokumen(Request $request, int $id, ?int $index = null): BinaryFileResponse
     {
+        $isAdmin = $request->hasSession() && $request->session()->has('admin_id');
+        $isOwnerTeknisi = $this->authRole($request) === 'teknisi' && $this->authUserId($request) === $id;
+
+        if (! $isAdmin && ! $isOwnerTeknisi) {
+            AuditLogger::record(
+                aktorTipe: $this->authRole($request) ?? 'guest',
+                aktorId: $this->authUserId($request),
+                aksi: 'akses_dokumen_ditolak',
+                eventType: AuditLogger::EVENT_UNAUTHORIZED_ACTION,
+                objectType: 'teknisi',
+                objectId: $id,
+                result: AuditLogger::RESULT_DENIED,
+                statusCode: 403,
+                keterangan: "objek=teknisi#{$id}; hasil=ditolak; ket=Akses dokumen verifikasi ditolak karena bukan pemilik atau admin",
+                details: [
+                    'reason' => 'unauthorized_document_access',
+                ],
+                request: $request
+            );
+            abort(403, 'Anda tidak memiliki izin untuk mengakses dokumen ini.');
+        }
+
         $teknisi = DB::table('teknisi')
             ->select('id', 'nama', 'dokumen_verifikasi')
             ->where('id', $id)

@@ -10,17 +10,27 @@ use Illuminate\Support\Facades\DB;
 
 class TemuanController extends Controller
 {
-    public function index(int $id): JsonResponse
+    public function index(Request $request, int $id): JsonResponse
     {
-        $exists = DB::table('orders')
+        $order = DB::table('orders')
+            ->select('id', 'pelanggan_id', 'teknisi_id')
             ->where('id', $id)
-            ->exists();
+            ->first();
 
-        if (! $exists) {
+        if (! $order) {
             return response()->json([
                 'success' => false,
                 'message' => 'Pesanan tidak ditemukan',
             ], 404);
+        }
+
+        $authRole = $this->authRole($request);
+        $authUserId = $this->authUserId($request);
+        $isAuthorized = ($authRole === 'pelanggan' && (int) $order->pelanggan_id === $authUserId)
+            || ($authRole === 'teknisi' && (int) ($order->teknisi_id ?? 0) === $authUserId);
+
+        if (! $isAuthorized) {
+            return $this->forbiddenResponse($request, 'orders', $id);
         }
 
         $temuan = self::fetchByOrderId($id);
@@ -68,23 +78,37 @@ class TemuanController extends Controller
 
     public function store(Request $request, int $id): JsonResponse
     {
-        $exists = DB::table('orders')
+        $order = DB::table('orders')
+            ->select('id', 'teknisi_id')
             ->where('id', $id)
-            ->exists();
+            ->first();
 
-        if (! $exists) {
+        if (! $order) {
             return response()->json([
                 'success' => false,
                 'message' => 'Pesanan tidak ditemukan',
             ], 404);
         }
 
+        if ($denied = $this->ensureOwner($request, 'teknisi', (int) ($order->teknisi_id ?? 0), 'orders', $id)) {
+            return $denied;
+        }
+
+        $fotoPathRules = $request->hasFile('foto_path')
+            ? PelangganController::profilePhotoValidationRules(false)
+            : ['nullable', 'string', 'max:255'];
+
         $validated = $request->validate([
             'teknisi_id' => ['required', 'integer', 'exists:teknisi,id'],
             'deskripsi' => ['required', 'string'],
             'estimasi_biaya' => ['required', 'numeric', 'min:0'],
-            'foto_path' => ['nullable'],
+            'foto_path' => $fotoPathRules,
+            'foto' => PelangganController::profilePhotoValidationRules(false),
         ]);
+
+        if ((int) $validated['teknisi_id'] !== $this->authUserId($request)) {
+            return $this->forbiddenResponse($request, 'temuan_tambahan', $id, 'teknisi_id_mismatch');
+        }
 
         $fotoPath = null;
         if ($request->hasFile('foto_path') && $request->file('foto_path')->isValid()) {
@@ -185,8 +209,9 @@ class TemuanController extends Controller
         ]);
 
         $newStatus = strtolower(trim($validated['status_approval']));
+        $authUserId = $this->authUserId($request);
 
-        $result = DB::transaction(function () use ($id, $newStatus, $request): ?array {
+        $result = DB::transaction(function () use ($id, $newStatus, $authUserId, $request): ?array {
             $temuan = DB::table('temuan_tambahan')
                 ->select('id', 'order_id', 'teknisi_id', 'estimasi_biaya', 'status_approval', 'status_pembayaran')
                 ->where('id', $id)
@@ -210,6 +235,10 @@ class TemuanController extends Controller
                 ->where('orders.id', $temuan->order_id)
                 ->lockForUpdate()
                 ->first();
+
+            if (! $order || (int) $order->pelanggan_id !== $authUserId) {
+                return ['forbidden' => true];
+            }
 
             $temuanUpdate = [
                 'status_approval' => $newStatus,
@@ -274,6 +303,10 @@ class TemuanController extends Controller
                 'success' => false,
                 'message' => 'Data temuan tambahan tidak ditemukan',
             ], 404);
+        }
+
+        if (! empty($result['forbidden'])) {
+            return $this->forbiddenResponse($request, 'temuan_tambahan', $id);
         }
 
         $updatedTemuan = DB::table('temuan_tambahan')
