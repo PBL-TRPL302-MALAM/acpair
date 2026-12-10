@@ -1104,11 +1104,31 @@ class TeknisiController extends Controller
         $coordInfo = isset($updateData['latitude'], $updateData['longitude'])
             ? " (koordinat: {$updateData['latitude']}, {$updateData['longitude']})"
             : '';
+        $now = now();
 
-        DB::transaction(function () use ($id, $updateData, $previousStatus, $validated, $coordInfo, $request): void {
+        DB::transaction(function () use ($id, $updateData, $previousStatus, $validated, $coordInfo, $now, $request): void {
             DB::table('teknisi')
                 ->where('id', $id)
                 ->update($updateData);
+
+            if (
+                isset($updateData['latitude'], $updateData['longitude'])
+                && OrderBroadcastService::hasValidCoordinates($updateData['latitude'], $updateData['longitude'])
+            ) {
+                $activeOrderIds = DB::table('orders')
+                    ->where('teknisi_id', $id)
+                    ->whereIn('status', OrderBroadcastService::ACTIVE_ORDER_STATUSES)
+                    ->pluck('id');
+
+                foreach ($activeOrderIds as $activeOrderId) {
+                    DB::table('tracking_log')->insert([
+                        'order_id' => (int) $activeOrderId,
+                        'latitude' => (float) $updateData['latitude'],
+                        'longitude' => (float) $updateData['longitude'],
+                        'waktu' => $now,
+                    ]);
+                }
+            }
 
             AuditLogger::record(
                 aktorTipe: 'teknisi',
@@ -1126,7 +1146,8 @@ class TeknisiController extends Controller
                     'latitude' => $updateData['latitude'] ?? null,
                     'longitude' => $updateData['longitude'] ?? null,
                 ],
-                request: $request
+                request: $request,
+                createdAt: $now
             );
         });
 

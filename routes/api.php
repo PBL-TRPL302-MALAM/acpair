@@ -32,6 +32,13 @@ Route::prefix('teknisi')->group(function (): void {
         ->whereNumber('id');
 });
 
+// Foto profil pelanggan (diamankan oleh signed URL HMAC, Bearer token, atau session Admin di dalam controller)
+Route::get('/pelanggan/{id}/foto-profil', [PelangganController::class, 'showFotoProfil'])
+    ->whereNumber('id')
+    ->name('api.pelanggan.foto-profil');
+Route::get('/pelanggan/{id}/foto', [PelangganController::class, 'showFotoProfil'])
+    ->whereNumber('id');
+
 // Endpoint API Terproteksi Bearer Token
 Route::middleware(ApiTokenAuthMiddleware::class)->group(function (): void {
     Route::get('/notifications', [NotificationController::class, 'index']);
@@ -53,13 +60,6 @@ Route::middleware(ApiTokenAuthMiddleware::class)->group(function (): void {
             Route::get('/{id}/orders', [OrderController::class, 'indexByPelanggan'])
                 ->whereNumber('id');
         });
-
-        // Foto profil pelanggan dapat diakses pemilik atau teknisi yang menangani pesanannya
-        Route::get('/{id}/foto-profil', [PelangganController::class, 'showFotoProfil'])
-            ->whereNumber('id')
-            ->name('api.pelanggan.foto-profil');
-        Route::get('/{id}/foto', [PelangganController::class, 'showFotoProfil'])
-            ->whereNumber('id');
     });
 
     Route::prefix('orders')->group(function (): void {

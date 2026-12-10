@@ -394,35 +394,26 @@ class OrderController extends Controller
         $queryLat = $request->query('latitude') ?? $request->query('lat');
         $queryLng = $request->query('longitude') ?? $request->query('lng');
 
+        $location = $this->resolveTeknisiLocation(
+            (int) $order->id,
+            $order->teknisi_id !== null ? (int) $order->teknisi_id : null
+        );
+        $order->teknisi_lat = $location['latitude'];
+        $order->teknisi_lng = $location['longitude'];
+        $order->latitude = $location['latitude'];
+        $order->longitude = $location['longitude'];
+        $order->tracking_updated_at = $location['updated_at'];
+
         if (OrderBroadcastService::hasValidCoordinates($queryLat, $queryLng)) {
             OrderBroadcastService::attachDistanceToOrder($order, $queryLat, $queryLng, $radiusKm);
+        } elseif ($location['latitude'] !== null && $location['longitude'] !== null) {
+            OrderBroadcastService::attachDistanceToOrder($order, $location['latitude'], $location['longitude'], $radiusKm);
         } else {
-            $callerTeknisiId = $request->query('teknisi_id');
-            if (! $callerTeknisiId && $request->bearerToken()) {
-                $tokenData = Cache::get('auth_token_' . $request->bearerToken());
-                if (is_array($tokenData) && ($tokenData['role'] ?? '') === 'teknisi') {
-                    $callerTeknisiId = $tokenData['user_id'] ?? null;
-                }
-            }
-
-            $targetTeknisiId = $callerTeknisiId ?: ($order->teknisi_id ?? null);
-            if ($targetTeknisiId) {
-                $latestTrack = DB::table('tracking_log')
-                    ->select('latitude', 'longitude')
-                    ->where('order_id', $order->id)
-                    ->orderByDesc('id')
-                    ->first();
-
-                if ($latestTrack && OrderBroadcastService::hasValidCoordinates($latestTrack->latitude, $latestTrack->longitude)) {
-                    OrderBroadcastService::attachDistanceToOrder($order, $latestTrack->latitude, $latestTrack->longitude, $radiusKm);
-                } else {
-                    $techCoord = DB::table('teknisi')
-                        ->select('latitude', 'longitude')
-                        ->where('id', (int) $targetTeknisiId)
-                        ->first();
-                    if ($techCoord && OrderBroadcastService::hasValidCoordinates($techCoord->latitude, $techCoord->longitude)) {
-                        OrderBroadcastService::attachDistanceToOrder($order, $techCoord->latitude, $techCoord->longitude, $radiusKm);
-                    }
+            $callerTeknisiId = $this->authRole($request) === 'teknisi' ? $this->authUserId($request) : null;
+            if ($callerTeknisiId) {
+                $callerLoc = $this->resolveTeknisiLocation((int) $order->id, $callerTeknisiId);
+                if ($callerLoc['latitude'] !== null && $callerLoc['longitude'] !== null) {
+                    OrderBroadcastService::attachDistanceToOrder($order, $callerLoc['latitude'], $callerLoc['longitude'], $radiusKm);
                 }
             }
         }
@@ -468,28 +459,16 @@ class OrderController extends Controller
             return $this->forbiddenResponse($request, 'orders', $id);
         }
 
-        $latestTrack = DB::table('tracking_log')
-            ->select('latitude', 'longitude', 'waktu')
-            ->where('order_id', $id)
-            ->orderByDesc('id')
-            ->first();
+        $location = $this->resolveTeknisiLocation(
+            $id,
+            $order->teknisi_id !== null ? (int) $order->teknisi_id : null,
+            $order->tech_lat ?? null,
+            $order->tech_lng ?? null
+        );
 
-        $techLat = null;
-        $techLng = null;
-        $updatedAt = null;
-
-        if (
-            $latestTrack
-            && OrderBroadcastService::hasValidCoordinates($latestTrack->latitude, $latestTrack->longitude)
-        ) {
-            $techLat = (float) $latestTrack->latitude;
-            $techLng = (float) $latestTrack->longitude;
-            $updatedAt = $latestTrack->waktu !== null ? (string) $latestTrack->waktu : now()->toDateTimeString();
-        } elseif (OrderBroadcastService::hasValidCoordinates($order->tech_lat, $order->tech_lng)) {
-            $techLat = (float) $order->tech_lat;
-            $techLng = (float) $order->tech_lng;
-            $updatedAt = now()->toDateTimeString();
-        }
+        $techLat = $location['latitude'];
+        $techLng = $location['longitude'];
+        $updatedAt = $location['updated_at'];
 
         $pelangganLat = OrderBroadcastService::hasValidCoordinates($order->lokasi_lat, $order->lokasi_lng)
             ? (float) $order->lokasi_lat
@@ -520,6 +499,8 @@ class OrderController extends Controller
                 'status' => $order->status,
                 'teknisi_id' => $order->teknisi_id !== null ? (int) $order->teknisi_id : null,
                 'nama_teknisi' => $order->nama_teknisi,
+                'latitude' => $techLat,
+                'longitude' => $techLng,
                 'teknisi_lat' => $techLat,
                 'teknisi_lng' => $techLng,
                 'pelanggan_lat' => $pelangganLat,
@@ -530,6 +511,71 @@ class OrderController extends Controller
                 'updated_at' => $updatedAt,
             ],
         ]);
+    }
+
+    /**
+     * Mengambil koordinat terbaru teknisi dan waktu pembaruan terakhir dari tracking_log atau tabel teknisi.
+     *
+     * @return array{latitude: ?float, longitude: ?float, updated_at: ?string}
+     */
+    private function resolveTeknisiLocation(
+        int $orderId,
+        ?int $teknisiId,
+        mixed $fallbackLat = null,
+        mixed $fallbackLng = null
+    ): array {
+        $latestTrack = DB::table('tracking_log')
+            ->select('latitude', 'longitude', 'waktu')
+            ->where('order_id', $orderId)
+            ->orderByDesc('waktu')
+            ->orderByDesc('id')
+            ->first();
+
+        if ($latestTrack && OrderBroadcastService::hasValidCoordinates($latestTrack->latitude, $latestTrack->longitude)) {
+            return [
+                'latitude' => (float) $latestTrack->latitude,
+                'longitude' => (float) $latestTrack->longitude,
+                'updated_at' => $latestTrack->waktu !== null ? (string) $latestTrack->waktu : null,
+            ];
+        }
+
+        $techLat = $fallbackLat;
+        $techLng = $fallbackLng;
+
+        if (($techLat === null || $techLng === null) && $teknisiId !== null) {
+            $techCoord = DB::table('teknisi')
+                ->select('latitude', 'longitude')
+                ->where('id', $teknisiId)
+                ->first();
+
+            if ($techCoord) {
+                $techLat = $techCoord->latitude;
+                $techLng = $techCoord->longitude;
+            }
+        }
+
+        if (OrderBroadcastService::hasValidCoordinates($techLat, $techLng)) {
+            $lastUpdate = $teknisiId !== null
+                ? DB::table('activity_log')
+                    ->where('aktor_tipe', 'teknisi')
+                    ->where('aktor_id', $teknisiId)
+                    ->whereIn('aksi', ['update_status_ketersediaan', 'update_status_pesanan'])
+                    ->orderByDesc('id')
+                    ->value('created_at')
+                : null;
+
+            return [
+                'latitude' => (float) $techLat,
+                'longitude' => (float) $techLng,
+                'updated_at' => $lastUpdate !== null ? (string) $lastUpdate : now()->toDateTimeString(),
+            ];
+        }
+
+        return [
+            'latitude' => null,
+            'longitude' => null,
+            'updated_at' => null,
+        ];
     }
 
     public function terima(Request $request, int $id): JsonResponse
@@ -724,12 +770,38 @@ class OrderController extends Controller
                 ]);
 
             if ($hasCoords) {
+                $coordLat = (float) $validated['latitude'];
+                $coordLng = (float) $validated['longitude'];
+
                 DB::table('tracking_log')->insert([
                     'order_id' => $id,
-                    'latitude' => (float) $validated['latitude'],
-                    'longitude' => (float) $validated['longitude'],
+                    'latitude' => $coordLat,
+                    'longitude' => $coordLng,
                     'waktu' => $now,
                 ]);
+
+                if ($order->teknisi_id !== null) {
+                    DB::table('teknisi')
+                        ->where('id', (int) $order->teknisi_id)
+                        ->update([
+                            'latitude' => $coordLat,
+                            'longitude' => $coordLng,
+                        ]);
+                }
+            } elseif ($validated['status'] === 'menuju_lokasi' && $order->teknisi_id !== null) {
+                $techCoord = DB::table('teknisi')
+                    ->select('latitude', 'longitude')
+                    ->where('id', (int) $order->teknisi_id)
+                    ->first();
+
+                if ($techCoord && OrderBroadcastService::hasValidCoordinates($techCoord->latitude, $techCoord->longitude)) {
+                    DB::table('tracking_log')->insert([
+                        'order_id' => $id,
+                        'latitude' => (float) $techCoord->latitude,
+                        'longitude' => (float) $techCoord->longitude,
+                        'waktu' => $now,
+                    ]);
+                }
             }
 
             $aktorTipe = $authRole ?? ($order->teknisi_id !== null ? 'teknisi' : 'pelanggan');

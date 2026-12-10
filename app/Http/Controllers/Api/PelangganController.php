@@ -9,6 +9,7 @@ use finfo;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\Response;
@@ -289,28 +290,6 @@ class PelangganController extends Controller
 
     public function showFotoProfil(Request $request, int $id): Response
     {
-        $isAdmin = $request->hasSession() && $request->session()->has('admin_id');
-        $authRole = $this->authRole($request);
-        $authUserId = $this->authUserId($request);
-
-        $isOwnerPelanggan = $authRole === 'pelanggan' && $authUserId === $id;
-        $isAssignedTeknisi = $authRole === 'teknisi'
-            && $authUserId !== null
-            && DB::table('orders')
-                ->where('pelanggan_id', $id)
-                ->where('teknisi_id', $authUserId)
-                ->exists();
-
-        if (! $isAdmin && ! $isOwnerPelanggan && ! $isAssignedTeknisi) {
-            $this->recordDeniedPhotoAccess($request, $id, 'unauthorized_profile_photo_access');
-
-            return response()->json([
-                'success' => false,
-                'code' => 'FORBIDDEN_ACCESS',
-                'message' => 'Anda tidak memiliki izin untuk mengakses foto profil ini.',
-            ], 403);
-        }
-
         $pelanggan = DB::table('pelanggan')
             ->select('id', 'nama', 'foto_profil')
             ->where('id', $id)
@@ -356,6 +335,40 @@ class PelangganController extends Controller
             return response()->json([
                 'success' => false,
                 'message' => 'Path foto profil tidak valid.',
+            ], 403);
+        }
+
+        $isAdmin = $request->hasSession() && $request->session()->has('admin_id');
+        $authRole = $this->authRole($request);
+        $authUserId = $this->authUserId($request);
+
+        if (($authRole === null || $authUserId === null) && $request->bearerToken()) {
+            $tokenData = Cache::get('auth_token_' . $request->bearerToken());
+            if (is_array($tokenData) && ! empty($tokenData['role']) && ! empty($tokenData['user_id'])) {
+                $authRole = (string) $tokenData['role'];
+                $authUserId = (int) $tokenData['user_id'];
+            }
+        }
+
+        $isOwnerPelanggan = $authRole === 'pelanggan' && $authUserId === $id;
+        $isAssignedTeknisi = $authRole === 'teknisi'
+            && $authUserId !== null
+            && DB::table('orders')
+                ->where('pelanggan_id', $id)
+                ->where('teknisi_id', $authUserId)
+                ->exists();
+
+        $providedSig = (string) $request->query('sig', '');
+        $expectedSig = self::buildFotoProfilSignature($id, $relativeFile);
+        $hasValidSignature = $providedSig !== '' && hash_equals($expectedSig, $providedSig);
+
+        if (! $isAdmin && ! $isOwnerPelanggan && ! $isAssignedTeknisi && ! $hasValidSignature) {
+            $this->recordDeniedPhotoAccess($request, $id, 'unauthorized_profile_photo_access');
+
+            return response()->json([
+                'success' => false,
+                'code' => 'FORBIDDEN_ACCESS',
+                'message' => 'Anda tidak memiliki izin untuk mengakses foto profil ini.',
             ], 403);
         }
 
@@ -624,6 +637,11 @@ class PelangganController extends Controller
         return $clean;
     }
 
+    public static function buildFotoProfilSignature(int $pelangganId, string $relativeFile): string
+    {
+        return hash_hmac('sha256', "foto_profil:{$pelangganId}:{$relativeFile}", (string) config('app.key'));
+    }
+
     public static function buildFotoProfilUrl(int $pelangganId, ?string $rawFotoProfil, ?Request $request = null): ?string
     {
         if ($rawFotoProfil === null || trim($rawFotoProfil) === '') {
@@ -645,7 +663,9 @@ class PelangganController extends Controller
             ? $request->getSchemeAndHttpHost()
             : rtrim((string) config('app.url', 'http://127.0.0.1:8000'), '/');
 
-        return $baseUrl . '/api/pelanggan/' . $pelangganId . '/foto-profil?v=' . rawurlencode($relativeFile);
+        $sig = self::buildFotoProfilSignature($pelangganId, $relativeFile);
+
+        return $baseUrl . '/api/pelanggan/' . $pelangganId . '/foto-profil?v=' . rawurlencode($relativeFile) . '&sig=' . $sig;
     }
 
     public static function attachFotoProfilAttributes(object $pelanggan, ?Request $request = null): object
