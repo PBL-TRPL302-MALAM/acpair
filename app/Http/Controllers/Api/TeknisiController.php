@@ -1032,6 +1032,7 @@ class TeknisiController extends Controller
             'status_ketersediaan' => ['required', 'in:online,offline,nonaktif'],
             'latitude' => ['nullable', 'numeric', 'between:-90,90'],
             'longitude' => ['nullable', 'numeric', 'between:-180,180'],
+            'order_id' => ['nullable', 'integer'],
         ]);
 
         $teknisi = DB::table('teknisi')
@@ -1106,27 +1107,79 @@ class TeknisiController extends Controller
             : '';
         $now = now();
 
-        DB::transaction(function () use ($id, $updateData, $previousStatus, $validated, $coordInfo, $now, $request): void {
+        $requestedOrderId = isset($validated['order_id']) ? (int) $validated['order_id'] : null;
+
+        $trackingResult = DB::transaction(function () use (
+            $id,
+            $updateData,
+            $previousStatus,
+            $validated,
+            $requestedOrderId,
+            $coordInfo,
+            $now,
+            $request
+        ): array {
             DB::table('teknisi')
                 ->where('id', $id)
                 ->update($updateData);
+
+            $trackingLogged = false;
+            $loggedOrderIds = [];
+            $skippedOrders = [];
+            $orderNotFoundOrUnassigned = false;
 
             if (
                 isset($updateData['latitude'], $updateData['longitude'])
                 && OrderBroadcastService::hasValidCoordinates($updateData['latitude'], $updateData['longitude'])
             ) {
-                $activeOrderIds = DB::table('orders')
-                    ->where('teknisi_id', $id)
-                    ->whereIn('status', OrderBroadcastService::ACTIVE_ORDER_STATUSES)
-                    ->pluck('id');
+                if ($requestedOrderId !== null) {
+                    $targetOrder = DB::table('orders')
+                        ->select('id', 'status')
+                        ->where('id', $requestedOrderId)
+                        ->where('teknisi_id', $id)
+                        ->first();
 
-                foreach ($activeOrderIds as $activeOrderId) {
-                    DB::table('tracking_log')->insert([
-                        'order_id' => (int) $activeOrderId,
-                        'latitude' => (float) $updateData['latitude'],
-                        'longitude' => (float) $updateData['longitude'],
-                        'waktu' => $now,
-                    ]);
+                    if (! $targetOrder) {
+                        $orderNotFoundOrUnassigned = true;
+                    } elseif (OrderBroadcastService::isTrackableOrderStatus((string) $targetOrder->status)) {
+                        DB::table('tracking_log')->insert([
+                            'order_id' => (int) $targetOrder->id,
+                            'latitude' => (float) $updateData['latitude'],
+                            'longitude' => (float) $updateData['longitude'],
+                            'waktu' => $now,
+                        ]);
+                        $trackingLogged = true;
+                        $loggedOrderIds[] = (int) $targetOrder->id;
+                    } else {
+                        $skippedOrders[] = [
+                            'order_id' => (int) $targetOrder->id,
+                            'status' => (string) $targetOrder->status,
+                        ];
+                    }
+                } else {
+                    $candidateOrders = DB::table('orders')
+                        ->select('id', 'status')
+                        ->where('teknisi_id', $id)
+                        ->whereIn('status', OrderBroadcastService::ACTIVE_ORDER_STATUSES)
+                        ->get();
+
+                    foreach ($candidateOrders as $candidateOrder) {
+                        if (OrderBroadcastService::isTrackableOrderStatus((string) $candidateOrder->status)) {
+                            DB::table('tracking_log')->insert([
+                                'order_id' => (int) $candidateOrder->id,
+                                'latitude' => (float) $updateData['latitude'],
+                                'longitude' => (float) $updateData['longitude'],
+                                'waktu' => $now,
+                            ]);
+                            $trackingLogged = true;
+                            $loggedOrderIds[] = (int) $candidateOrder->id;
+                        } else {
+                            $skippedOrders[] = [
+                                'order_id' => (int) $candidateOrder->id,
+                                'status' => (string) $candidateOrder->status,
+                            ];
+                        }
+                    }
                 }
             }
 
@@ -1145,10 +1198,20 @@ class TeknisiController extends Controller
                     'status_ketersediaan_to' => $validated['status_ketersediaan'],
                     'latitude' => $updateData['latitude'] ?? null,
                     'longitude' => $updateData['longitude'] ?? null,
+                    'tracking_logged' => $trackingLogged,
+                    'logged_order_ids' => $loggedOrderIds,
+                    'skipped_orders' => $skippedOrders,
                 ],
                 request: $request,
                 createdAt: $now
             );
+
+            return [
+                'tracking_logged' => $trackingLogged,
+                'logged_order_ids' => $loggedOrderIds,
+                'skipped_orders' => $skippedOrders,
+                'order_not_found_or_unassigned' => $orderNotFoundOrUnassigned,
+            ];
         });
 
         $teknisi->status_ketersediaan = $validated['status_ketersediaan'];
@@ -1159,10 +1222,26 @@ class TeknisiController extends Controller
             $teknisi->longitude = $updateData['longitude'];
         }
 
-        return response()->json([
+        $message = 'Status ketersediaan teknisi berhasil diperbarui';
+        $responsePayload = [
             'success' => true,
-            'message' => 'Status ketersediaan teknisi berhasil diperbarui',
+            'message' => $message,
+            'tracking_logged' => $trackingResult['tracking_logged'],
             'data' => $teknisi,
-        ]);
+        ];
+
+        if ($trackingResult['order_not_found_or_unassigned']) {
+            $responsePayload['message'] = "Status ketersediaan teknisi berhasil diperbarui. Titik tracking tidak disimpan karena order #{$requestedOrderId} tidak ditemukan atau bukan milik teknisi ini.";
+            $responsePayload['tracking_skipped_reason'] = 'ORDER_NOT_FOUND_OR_UNASSIGNED';
+        } elseif (! $trackingResult['tracking_logged'] && $trackingResult['skipped_orders'] !== []) {
+            $firstSkipped = $trackingResult['skipped_orders'][0];
+            $responsePayload['message'] = "Status ketersediaan teknisi berhasil diperbarui. Titik tracking tidak disimpan karena order #{$firstSkipped['order_id']} sudah berstatus {$firstSkipped['status']}.";
+            $responsePayload['tracking_skipped_reason'] = 'ORDER_STATUS_NOT_TRACKABLE';
+            $responsePayload['skipped_orders'] = $trackingResult['skipped_orders'];
+        } elseif ($trackingResult['skipped_orders'] !== []) {
+            $responsePayload['skipped_orders'] = $trackingResult['skipped_orders'];
+        }
+
+        return response()->json($responsePayload);
     }
 }

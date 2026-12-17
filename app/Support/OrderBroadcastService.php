@@ -15,6 +15,25 @@ class OrderBroadcastService
         'dikerjakan',
     ];
 
+    public const TRACKABLE_ORDER_STATUSES = [
+        'diterima',
+        'menuju_lokasi',
+    ];
+
+    public const NON_TRACKABLE_ORDER_STATUSES = [
+        'dikerjakan',
+        'selesai',
+        'dibatalkan',
+    ];
+
+    /**
+     * Memeriksa apakah status order masih mengizinkan pencatatan titik baru ke tracking_log.
+     */
+    public static function isTrackableOrderStatus(?string $status): bool
+    {
+        return $status !== null && in_array($status, self::TRACKABLE_ORDER_STATUSES, true);
+    }
+
     /**
      * Memeriksa apakah pasangan koordinat latitude & longitude valid dan bukan titik kosong (0, 0).
      */
