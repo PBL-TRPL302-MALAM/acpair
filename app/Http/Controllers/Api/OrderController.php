@@ -8,9 +8,11 @@ use App\Support\OrderBroadcastService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 class OrderController extends Controller
@@ -769,24 +771,35 @@ class OrderController extends Controller
                     'status' => $validated['status'],
                 ]);
 
+            $trackingLogged = false;
+            $trackingSkipped = false;
+            $isTrackableTargetStatus = OrderBroadcastService::isTrackableOrderStatus($validated['status']);
+
             if ($hasCoords) {
                 $coordLat = (float) $validated['latitude'];
                 $coordLng = (float) $validated['longitude'];
 
-                DB::table('tracking_log')->insert([
-                    'order_id' => $id,
-                    'latitude' => $coordLat,
-                    'longitude' => $coordLng,
-                    'waktu' => $now,
-                ]);
-
-                if ($order->teknisi_id !== null) {
-                    DB::table('teknisi')
-                        ->where('id', (int) $order->teknisi_id)
-                        ->update([
+                if (OrderBroadcastService::hasValidCoordinates($coordLat, $coordLng)) {
+                    if ($isTrackableTargetStatus) {
+                        DB::table('tracking_log')->insert([
+                            'order_id' => $id,
                             'latitude' => $coordLat,
                             'longitude' => $coordLng,
+                            'waktu' => $now,
                         ]);
+                        $trackingLogged = true;
+                    } else {
+                        $trackingSkipped = true;
+                    }
+
+                    if ($order->teknisi_id !== null) {
+                        DB::table('teknisi')
+                            ->where('id', (int) $order->teknisi_id)
+                            ->update([
+                                'latitude' => $coordLat,
+                                'longitude' => $coordLng,
+                            ]);
+                    }
                 }
             } elseif ($validated['status'] === 'menuju_lokasi' && $order->teknisi_id !== null) {
                 $techCoord = DB::table('teknisi')
@@ -801,6 +814,7 @@ class OrderController extends Controller
                         'longitude' => (float) $techCoord->longitude,
                         'waktu' => $now,
                     ]);
+                    $trackingLogged = true;
                 }
             }
 
@@ -826,7 +840,11 @@ class OrderController extends Controller
                 createdAt: $now
             );
 
-            return ['status' => 'ok'];
+            return [
+                'status' => 'ok',
+                'tracking_logged' => $trackingLogged,
+                'tracking_skipped' => $trackingSkipped,
+            ];
         });
 
         if ($outcome['status'] === 'not_found') {
@@ -848,11 +866,20 @@ class OrderController extends Controller
             ], 422);
         }
 
-        return response()->json([
+        $message = 'Status pesanan berhasil diperbarui';
+        $responsePayload = [
             'success' => true,
-            'message' => 'Status pesanan berhasil diperbarui',
+            'message' => $message,
+            'tracking_logged' => $outcome['tracking_logged'] ?? false,
             'data' => $this->findOrderDetail($id),
-        ]);
+        ];
+
+        if (! empty($outcome['tracking_skipped'])) {
+            $responsePayload['message'] = "Status pesanan berhasil diperbarui. Titik tracking tidak disimpan karena order sudah berstatus {$validated['status']}.";
+            $responsePayload['tracking_skipped_reason'] = 'ORDER_STATUS_NOT_TRACKABLE';
+        }
+
+        return response()->json($responsePayload);
     }
 
     public function bayar(Request $request, int $id): JsonResponse
@@ -860,20 +887,30 @@ class OrderController extends Controller
         $validated = $request->validate([
             'metode' => ['required', 'string', 'max:20'],
             'dikonfirmasi_oleh' => ['nullable', 'integer', 'exists:teknisi,id'],
+            'bukti_pembayaran' => ['nullable', 'file', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+            'foto_bukti' => ['nullable', 'file', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+            'bukti' => ['nullable', 'file', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
         ]);
+
+        $authRole = $this->authRole($request);
+        $authUserId = $this->authUserId($request);
 
         $dikonfirmasiOleh = isset($validated['dikonfirmasi_oleh'])
             ? (int) $validated['dikonfirmasi_oleh']
-            : null;
-        $authRole = $this->authRole($request);
-        $authUserId = $this->authUserId($request);
+            : ($authRole === 'teknisi' && $authUserId !== null ? (int) $authUserId : null);
+
+        $buktiFile = $request->file('bukti_pembayaran')
+            ?? $request->file('foto_bukti')
+            ?? $request->file('bukti');
+
         $transactionId = 'TRX-' . time();
-        $now = now();
+        $now = now('Asia/Jakarta');
 
         $result = DB::transaction(function () use (
             $id,
             $validated,
             $dikonfirmasiOleh,
+            $buktiFile,
             $authRole,
             $authUserId,
             $transactionId,
@@ -920,6 +957,16 @@ class OrderController extends Controller
                 ];
             }
 
+            $buktiPembayaranPath = null;
+            if ($buktiFile instanceof UploadedFile && $buktiFile->isValid()) {
+                $ext = strtolower($buktiFile->getClientOriginalExtension() ?: $buktiFile->extension() ?: 'jpg');
+                $safeFilename = 'bukti_order_' . $id . '_' . $now->format('YmdHis') . '_' . Str::lower(Str::random(8)) . '.' . $ext;
+                $storedPath = $buktiFile->storeAs('bukti_pembayaran', $safeFilename, 'local');
+                if (is_string($storedPath) && $storedPath !== '') {
+                    $buktiPembayaranPath = $storedPath;
+                }
+            }
+
             $biayaFinal = (float) ($order->biaya_final ?? $order->biaya_utama ?? 0);
 
             $insertedId = DB::table('pembayaran')->insertGetId([
@@ -930,6 +977,7 @@ class OrderController extends Controller
                 'transaction_id' => $transactionId,
                 'status' => 'settlement',
                 'dikonfirmasi_oleh' => $dikonfirmasiOleh,
+                'bukti_pembayaran' => $buktiPembayaranPath,
                 'paid_at' => $now,
             ]);
 
@@ -965,6 +1013,8 @@ class OrderController extends Controller
                     'metode' => $validated['metode'],
                     'transaction_id' => $transactionId,
                     'status' => 'settlement',
+                    'dikonfirmasi_oleh' => $dikonfirmasiOleh,
+                    'bukti_pembayaran' => $buktiPembayaranPath,
                 ],
                 request: $request,
                 createdAt: $now
@@ -1000,6 +1050,7 @@ class OrderController extends Controller
                 'transaction_id',
                 'status',
                 'dikonfirmasi_oleh',
+                'bukti_pembayaran',
                 'paid_at'
             )
             ->where('id', $pembayaranId)
