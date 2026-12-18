@@ -35,6 +35,7 @@ class OrderBroadcastService
         return $status !== null && in_array($status, self::TRACKABLE_ORDER_STATUSES, true);
     }
 
+<<<<<<< HEAD
     /**
      * Menerapkan filter SQL untuk pesanan yang masih aktif secara operasional
      * ATAU sudah berstatus selesai tetapi belum memiliki pembayaran berstatus settlement.
@@ -91,6 +92,8 @@ class OrderBroadcastService
         return $query->exists();
     }
 
+=======
+>>>>>>> b27ef86a07278c17bb1ef76df02b2c1585a2a148
     /**
      * Memeriksa apakah pasangan koordinat latitude & longitude valid dan bukan titik kosong (0, 0).
      */
