@@ -117,17 +117,14 @@ class OrderController extends Controller
                 ]);
             }
 
-            $hasActiveOrder = DB::table('orders')
-                ->where('teknisi_id', (int) $teknisi->id)
-                ->whereIn('status', OrderBroadcastService::ACTIVE_ORDER_STATUSES)
-                ->exists();
+            $hasActiveOrder = OrderBroadcastService::hasBlockingOrderForTeknisi((int) $teknisi->id);
 
             if ($hasActiveOrder) {
                 return response()->json([
                     'success' => true,
                     'has_active_order' => true,
                     'radius_km' => $radiusKm,
-                    'message' => 'Selesaikan pesanan aktif yang sedang berjalan terlebih dahulu sebelum menerima pesanan baru.',
+                    'message' => 'Selesaikan pesanan aktif dan konfirmasi pembayarannya hingga lunas terlebih dahulu sebelum menerima pesanan baru.',
                     'data' => [],
                     'teknisi_aktif' => $enrichedTeknisiAktif,
                 ]);
@@ -655,11 +652,7 @@ class OrderController extends Controller
                 return 'conflict';
             }
 
-            $hasActiveOrder = DB::table('orders')
-                ->where('teknisi_id', $teknisiId)
-                ->whereIn('status', ['diterima', 'menuju_lokasi', 'dikerjakan'])
-                ->lockForUpdate()
-                ->exists();
+            $hasActiveOrder = OrderBroadcastService::hasBlockingOrderForTeknisi($teknisiId, true);
 
             if ($hasActiveOrder) {
                 return 'active_order_exists';
@@ -710,7 +703,8 @@ class OrderController extends Controller
         if ($result === 'active_order_exists') {
             return response()->json([
                 'success' => false,
-                'message' => 'Selesaikan pesanan aktif yang sedang berjalan terlebih dahulu sebelum mengambil pesanan baru.',
+                'code' => 'ACTIVE_OR_UNPAID_ORDER_EXISTS',
+                'message' => 'Selesaikan pesanan aktif dan konfirmasi pembayarannya hingga lunas terlebih dahulu sebelum mengambil pesanan baru.',
             ], 409);
         }
 

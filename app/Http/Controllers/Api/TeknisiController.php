@@ -574,14 +574,19 @@ class TeknisiController extends Controller
         $overrideLat = $request->query('latitude') ?? $request->query('lat');
         $overrideLng = $request->query('longitude') ?? $request->query('lng');
 
-        $jumlahProses = DB::table('orders')
-            ->where('teknisi_id', $id)
-            ->whereIn('status', ['diterima', 'menuju_lokasi', 'dikerjakan'])
-            ->count();
+        $jumlahProsesQuery = DB::table('orders')->where('orders.teknisi_id', $id);
+        OrderBroadcastService::applyBlockingOrderFilter($jumlahProsesQuery);
+        $jumlahProses = $jumlahProsesQuery->count();
 
         $jumlahSelesai = DB::table('orders')
-            ->where('teknisi_id', $id)
-            ->where('status', 'selesai')
+            ->where('orders.teknisi_id', $id)
+            ->where('orders.status', 'selesai')
+            ->whereExists(function ($sub): void {
+                $sub->select(DB::raw(1))
+                    ->from('pembayaran')
+                    ->whereColumn('pembayaran.order_id', 'orders.id')
+                    ->where('pembayaran.status', 'settlement');
+            })
             ->count();
 
         $jumlahUlasan = DB::table('rating_ulasan')
@@ -719,14 +724,16 @@ class TeknisiController extends Controller
 
         $jumlahPesananMasuk = $pesananTersedia->count();
 
-        $pesananAktif = DB::table('orders')
+        $pesananAktifQuery = DB::table('orders')
             ->leftJoin('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
             ->leftJoin('layanan', 'orders.layanan_id', '=', 'layanan.id')
             ->leftJoin('unit_ac', 'orders.unit_ac_id', '=', 'unit_ac.id')
             ->leftJoin('rating_ulasan', 'rating_ulasan.order_id', '=', 'orders.id')
             ->select($orderColumns)
-            ->where('orders.teknisi_id', $id)
-            ->whereIn('orders.status', ['diterima', 'menuju_lokasi', 'dikerjakan'])
+            ->where('orders.teknisi_id', $id);
+        OrderBroadcastService::applyBlockingOrderFilter($pesananAktifQuery);
+
+        $pesananAktif = $pesananAktifQuery
             ->orderByDesc('orders.id')
             ->get()
             ->map($formatOrder)
@@ -737,14 +744,16 @@ class TeknisiController extends Controller
                 $radiusKm
             ));
 
-        $riwayatPesanan = DB::table('orders')
+        $riwayatPesananQuery = DB::table('orders')
             ->leftJoin('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
             ->leftJoin('layanan', 'orders.layanan_id', '=', 'layanan.id')
             ->leftJoin('unit_ac', 'orders.unit_ac_id', '=', 'unit_ac.id')
             ->leftJoin('rating_ulasan', 'rating_ulasan.order_id', '=', 'orders.id')
             ->select($orderColumns)
-            ->where('orders.teknisi_id', $id)
-            ->whereIn('orders.status', ['selesai', 'dibatalkan'])
+            ->where('orders.teknisi_id', $id);
+        OrderBroadcastService::applyCompletedHistoryFilter($riwayatPesananQuery);
+
+        $riwayatPesanan = $riwayatPesananQuery
             ->orderByDesc('orders.id')
             ->get()
             ->map($formatOrder);
@@ -802,14 +811,19 @@ class TeknisiController extends Controller
         $teknisi->rating_rata = $teknisiRatingRata;
         $teknisi->jumlah_ulasan = $jumlahUlasan;
 
-        $jumlahProses = DB::table('orders')
-            ->where('teknisi_id', $id)
-            ->whereIn('status', ['diterima', 'menuju_lokasi', 'dikerjakan'])
-            ->count();
+        $jumlahProsesQuery = DB::table('orders')->where('orders.teknisi_id', $id);
+        OrderBroadcastService::applyBlockingOrderFilter($jumlahProsesQuery);
+        $jumlahProses = $jumlahProsesQuery->count();
 
         $jumlahSelesai = DB::table('orders')
-            ->where('teknisi_id', $id)
-            ->where('status', 'selesai')
+            ->where('orders.teknisi_id', $id)
+            ->where('orders.status', 'selesai')
+            ->whereExists(function ($sub): void {
+                $sub->select(DB::raw(1))
+                    ->from('pembayaran')
+                    ->whereColumn('pembayaran.order_id', 'orders.id')
+                    ->where('pembayaran.status', 'settlement');
+            })
             ->count();
 
         $orderColumns = [
@@ -896,26 +910,30 @@ class TeknisiController extends Controller
             return $order;
         };
 
-        $pesananAktif = DB::table('orders')
+        $pesananAktifQuery = DB::table('orders')
             ->leftJoin('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
             ->leftJoin('layanan', 'orders.layanan_id', '=', 'layanan.id')
             ->leftJoin('unit_ac', 'orders.unit_ac_id', '=', 'unit_ac.id')
             ->leftJoin('rating_ulasan', 'rating_ulasan.order_id', '=', 'orders.id')
             ->select($orderColumns)
-            ->where('orders.teknisi_id', $id)
-            ->whereIn('orders.status', ['diterima', 'menuju_lokasi', 'dikerjakan'])
+            ->where('orders.teknisi_id', $id);
+        OrderBroadcastService::applyBlockingOrderFilter($pesananAktifQuery);
+
+        $pesananAktif = $pesananAktifQuery
             ->orderByDesc('orders.id')
             ->get()
             ->map($formatOrder);
 
-        $riwayatPesanan = DB::table('orders')
+        $riwayatPesananQuery = DB::table('orders')
             ->leftJoin('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
             ->leftJoin('layanan', 'orders.layanan_id', '=', 'layanan.id')
             ->leftJoin('unit_ac', 'orders.unit_ac_id', '=', 'unit_ac.id')
             ->leftJoin('rating_ulasan', 'rating_ulasan.order_id', '=', 'orders.id')
             ->select($orderColumns)
-            ->where('orders.teknisi_id', $id)
-            ->whereIn('orders.status', ['selesai', 'dibatalkan'])
+            ->where('orders.teknisi_id', $id);
+        OrderBroadcastService::applyCompletedHistoryFilter($riwayatPesananQuery);
+
+        $riwayatPesanan = $riwayatPesananQuery
             ->orderByDesc('orders.id')
             ->get()
             ->map($formatOrder);

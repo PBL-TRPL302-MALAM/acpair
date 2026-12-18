@@ -555,20 +555,37 @@
                                             default => ucfirst((string) $pay->status),
                                         };
                                     @endphp
-                                    <div class="p-3 rounded-xl bg-[#F8F7F4] border border-[#EAE7E1] flex items-center justify-between gap-3">
-                                        <div class="min-w-0">
-                                            <div class="text-xs font-bold text-[#2B2D42] tabular-nums">
-                                                Rp {{ number_format((float) $pay->jumlah, 0, ',', '.') }}
-                                                <span class="font-medium text-[#6E7385] uppercase">&middot; {{ $pay->metode ?? 'QRIS' }}</span>
+                                    <div class="p-3 rounded-xl bg-[#F8F7F4] border border-[#EAE7E1] space-y-2">
+                                        <div class="flex items-center justify-between gap-3">
+                                            <div class="min-w-0">
+                                                <div class="text-xs font-bold text-[#2B2D42] tabular-nums">
+                                                    Rp {{ number_format((float) $pay->jumlah, 0, ',', '.') }}
+                                                    <span class="font-medium text-[#6E7385] uppercase">&middot; {{ $pay->metode ?? 'QRIS' }}</span>
+                                                </div>
+                                                <div class="text-[11px] text-[#6E7385] font-mono-data truncate mt-0.5">
+                                                    {{ $pay->transaction_id ?: 'TRX-' . $pay->id }}
+                                                    @if (!empty($pay->jenis))
+                                                        &middot; {{ ucfirst((string) $pay->jenis) }}
+                                                    @endif
+                                                </div>
                                             </div>
-                                            <div class="text-[11px] text-[#6E7385] font-mono-data truncate mt-0.5">
-                                                {{ $pay->transaction_id ?: 'TRX-' . $pay->id }}
-                                                @if (!empty($pay->jenis))
-                                                    &middot; {{ ucfirst((string) $pay->jenis) }}
-                                                @endif
-                                            </div>
+                                            <x-admin.status-badge :tone="$payTone">{{ $payLabel }}</x-admin.status-badge>
                                         </div>
-                                        <x-admin.status-badge :tone="$payTone">{{ $payLabel }}</x-admin.status-badge>
+                                        <div class="pt-2 border-t border-[#EAE7E1]/80 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                            <span class="text-[#6E7385]">
+                                                @if (!empty($pay->dikonfirmasi_oleh))
+                                                    Dikonfirmasi: <strong class="text-[#2B2D42]">{{ $pay->nama_konfirmator ?? ('Teknisi #' . $pay->dikonfirmasi_oleh) }}</strong>
+                                                @else
+                                                    Bukti: <strong class="text-[#2B2D42]">{{ !empty($pay->bukti_pembayaran) ? 'Tersedia' : 'Belum ada' }}</strong>
+                                                @endif
+                                            </span>
+                                            <a
+                                                href="{{ route('admin.transaksi.show', $pay->id) }}"
+                                                class="font-bold text-[#0369A1] hover:underline"
+                                            >
+                                                Lihat Detail Transaksi &amp; Bukti &rarr;
+                                            </a>
+                                        </div>
                                     </div>
                                 @endforeach
                             </div>

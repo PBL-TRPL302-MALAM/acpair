@@ -7,7 +7,9 @@ use App\Support\AuditLogger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class AdminPortalController extends Controller
 {
@@ -364,19 +366,22 @@ class AdminPortalController extends Controller
             ->get();
 
         $pembayaranList = DB::table('pembayaran')
+            ->leftJoin('teknisi as konfirmator', 'pembayaran.dikonfirmasi_oleh', '=', 'konfirmator.id')
             ->select(
-                'id',
-                'order_id',
-                'jenis',
-                'jumlah',
-                'metode',
-                'transaction_id',
-                'status',
-                'dikonfirmasi_oleh',
-                'paid_at'
+                'pembayaran.id',
+                'pembayaran.order_id',
+                'pembayaran.jenis',
+                'pembayaran.jumlah',
+                'pembayaran.metode',
+                'pembayaran.transaction_id',
+                'pembayaran.status',
+                'pembayaran.dikonfirmasi_oleh',
+                'pembayaran.bukti_pembayaran',
+                'pembayaran.paid_at',
+                'konfirmator.nama as nama_konfirmator'
             )
-            ->where('order_id', $id)
-            ->orderByDesc('id')
+            ->where('pembayaran.order_id', $id)
+            ->orderByDesc('pembayaran.id')
             ->get();
 
         $ratingUlasan = DB::table('rating_ulasan')
@@ -579,6 +584,7 @@ class AdminPortalController extends Controller
             ->join('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
             ->join('layanan', 'orders.layanan_id', '=', 'layanan.id')
             ->leftJoin('teknisi', 'orders.teknisi_id', '=', 'teknisi.id')
+            ->leftJoin('teknisi as konfirmator', 'pembayaran.dikonfirmasi_oleh', '=', 'konfirmator.id')
             ->select(
                 'pembayaran.id',
                 'pembayaran.order_id',
@@ -588,11 +594,13 @@ class AdminPortalController extends Controller
                 'pembayaran.transaction_id',
                 'pembayaran.status',
                 'pembayaran.dikonfirmasi_oleh',
+                'pembayaran.bukti_pembayaran',
                 'pembayaran.paid_at',
                 'pelanggan.nama as nama_pelanggan',
                 'pelanggan.no_telepon as no_telepon_pelanggan',
                 'layanan.nama_layanan',
-                'teknisi.nama as nama_teknisi'
+                'teknisi.nama as nama_teknisi',
+                'konfirmator.nama as nama_konfirmator'
             );
 
         if ($statusFilter !== 'semua') {
@@ -624,6 +632,122 @@ class AdminPortalController extends Controller
                 'count_qris' => $countQris,
             ],
         ]);
+    }
+
+    public function transaksiShow(int $id): View|RedirectResponse
+    {
+        $trx = DB::table('pembayaran')
+            ->join('orders', 'pembayaran.order_id', '=', 'orders.id')
+            ->join('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
+            ->join('layanan', 'orders.layanan_id', '=', 'layanan.id')
+            ->leftJoin('teknisi', 'orders.teknisi_id', '=', 'teknisi.id')
+            ->leftJoin('teknisi as konfirmator', 'pembayaran.dikonfirmasi_oleh', '=', 'konfirmator.id')
+            ->select(
+                'pembayaran.id',
+                'pembayaran.order_id',
+                'pembayaran.jenis',
+                'pembayaran.jumlah',
+                'pembayaran.metode',
+                'pembayaran.transaction_id',
+                'pembayaran.status',
+                'pembayaran.dikonfirmasi_oleh',
+                'pembayaran.bukti_pembayaran',
+                'pembayaran.paid_at',
+                'orders.status as status_pesanan',
+                'pelanggan.nama as nama_pelanggan',
+                'pelanggan.no_telepon as no_telepon_pelanggan',
+                'layanan.nama_layanan',
+                'teknisi.nama as nama_teknisi',
+                'konfirmator.nama as nama_konfirmator'
+            )
+            ->where('pembayaran.id', $id)
+            ->first();
+
+        if (! $trx) {
+            return redirect()
+                ->route('admin.transaksi.index')
+                ->with('error', "Transaksi #{$id} tidak ditemukan.");
+        }
+
+        $relativeBuktiPath = self::normalizePrivatePaymentProofPath($trx->bukti_pembayaran ?? null);
+        $hasBuktiFile = $relativeBuktiPath !== '' && Storage::disk('local')->exists($relativeBuktiPath);
+
+        return view('admin.transaksi.show', [
+            'trx' => $trx,
+            'hasBuktiFile' => $hasBuktiFile,
+        ]);
+    }
+
+    public function transaksiBukti(Request $request, int $id): BinaryFileResponse
+    {
+        $pembayaran = DB::table('pembayaran')
+            ->select('id', 'bukti_pembayaran')
+            ->where('id', $id)
+            ->first();
+
+        if (! $pembayaran) {
+            abort(404, 'Transaksi pembayaran tidak ditemukan.');
+        }
+
+        $relativePath = self::normalizePrivatePaymentProofPath($pembayaran->bukti_pembayaran ?? null);
+        if ($relativePath === '' || ! Storage::disk('local')->exists($relativePath)) {
+            abort(404, 'Bukti pembayaran belum tersedia untuk transaksi ini.');
+        }
+
+        $privateRoot = realpath(storage_path('app/private'));
+        $fullPath = Storage::disk('local')->path($relativePath);
+        $realFilePath = realpath($fullPath);
+
+        if ($privateRoot === false || $realFilePath === false || ! is_file($realFilePath)) {
+            abort(404, 'File bukti pembayaran tidak ditemukan di penyimpanan privat.');
+        }
+
+        $normalizedRoot = rtrim(str_replace('\\', '/', $privateRoot), '/') . '/';
+        $normalizedFile = str_replace('\\', '/', $realFilePath);
+
+        if (! str_starts_with($normalizedFile, $normalizedRoot)) {
+            abort(403, 'Akses ditolak: File berada di luar penyimpanan privat.');
+        }
+
+        $mimeType = Storage::disk('local')->mimeType($relativePath) ?: (mime_content_type($realFilePath) ?: '');
+        $allowedMimes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+
+        if (! in_array(strtolower((string) $mimeType), $allowedMimes, true)) {
+            abort(404, 'Format file bukti pembayaran tidak valid.');
+        }
+
+        if ($request->boolean('download')) {
+            return response()->download($realFilePath, basename($realFilePath), [
+                'Content-Type' => $mimeType,
+                'Cache-Control' => 'private, no-store, max-age=0',
+            ]);
+        }
+
+        return response()->file($realFilePath, [
+            'Content-Type' => $mimeType,
+            'Cache-Control' => 'private, no-store, max-age=0',
+        ]);
+    }
+
+    private static function normalizePrivatePaymentProofPath(?string $rawPath): string
+    {
+        if ($rawPath === null || trim($rawPath) === '') {
+            return '';
+        }
+
+        $clean = ltrim(str_replace('\\', '/', trim($rawPath)), '/');
+
+        foreach (['storage/app/private/', 'app/private/', 'private/'] as $prefix) {
+            if (str_starts_with($clean, $prefix)) {
+                $clean = substr($clean, strlen($prefix));
+            }
+        }
+
+        if ($clean === '' || str_contains($clean, '..')) {
+            return '';
+        }
+
+        return $clean;
     }
 
     public function laporan(Request $request): View

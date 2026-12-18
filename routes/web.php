@@ -68,6 +68,12 @@ Route::prefix('admin')->name('admin.')->group(function (): void {
         // Transaksi Pembayaran (F024) & Laporan Kinerja Teknisi (F025)
         Route::get('/transaksi', [AdminPortalController::class, 'transaksi'])
             ->name('transaksi.index');
+        Route::get('/transaksi/{id}', [AdminPortalController::class, 'transaksiShow'])
+            ->whereNumber('id')
+            ->name('transaksi.show');
+        Route::get('/transaksi/{id}/bukti', [AdminPortalController::class, 'transaksiBukti'])
+            ->whereNumber('id')
+            ->name('transaksi.bukti');
         Route::get('/laporan', [AdminPortalController::class, 'laporan'])
             ->name('laporan.index');
     });

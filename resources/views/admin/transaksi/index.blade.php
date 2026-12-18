@@ -191,6 +191,7 @@
                             <th class="text-right">Nominal</th>
                             <th>Status</th>
                             <th>Waktu Bayar</th>
+                            <th class="text-right">Aksi</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -214,6 +215,28 @@
                                     } catch (\Throwable $e) {
                                     }
                                 }
+
+                                $hasBukti = !empty($trx->bukti_pembayaran);
+                                $konfirmatorText = !empty($trx->dikonfirmasi_oleh)
+                                    ? ($trx->nama_konfirmator ? "{$trx->nama_konfirmator} (#{$trx->dikonfirmasi_oleh})" : "Teknisi #{$trx->dikonfirmasi_oleh}")
+                                    : 'Belum ada / Pelanggan';
+                                $detailPayload = [
+                                    'id' => (int) $trx->id,
+                                    'trx_code' => $trxCode,
+                                    'order_code' => '#ORD-' . $trx->order_id,
+                                    'order_url' => route('admin.pesanan.show', $trx->order_id),
+                                    'detail_url' => route('admin.transaksi.show', $trx->id),
+                                    'pelanggan' => $trx->nama_pelanggan . ' (' . $trx->no_telepon_pelanggan . ')',
+                                    'teknisi' => $trx->nama_teknisi ?? 'Belum ada',
+                                    'metode' => $metodeLabel . ' · ' . $jenisLabel,
+                                    'nominal' => 'Rp ' . number_format((float) $trx->jumlah, 0, ',', '.'),
+                                    'status' => $trxStatusMeta['label'],
+                                    'waktu_bayar' => $waktuBayar,
+                                    'konfirmator' => $konfirmatorText,
+                                    'has_bukti' => $hasBukti,
+                                    'bukti_url' => $hasBukti ? route('admin.transaksi.bukti', $trx->id) : null,
+                                    'download_url' => $hasBukti ? route('admin.transaksi.bukti', ['id' => $trx->id, 'download' => 1]) : null,
+                                ];
                             @endphp
                             <tr class="{{ $trx->status === 'pending' ? 'bg-[#FBF3EE]/40' : '' }}">
                                 <!-- ID Transaksi & Pesanan -->
@@ -283,6 +306,20 @@
                                 <td class="whitespace-nowrap text-xs text-[#6E7385] tabular-nums">
                                     {{ $waktuBayar }}
                                 </td>
+
+                                <!-- Aksi Detail -->
+                                <td class="whitespace-nowrap text-right">
+                                    <button
+                                        type="button"
+                                        data-trx-detail='@json($detailPayload)'
+                                        class="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#F8F7F4] hover:bg-[#E0F2FE] border border-[#EAE7E1] hover:border-[#BAE6FD] text-xs font-bold text-[#2B2D42] hover:text-[#0369A1] transition cursor-pointer"
+                                    >
+                                        <span>Detail</span>
+                                        @if ($hasBukti)
+                                            <span class="w-1.5 h-1.5 rounded-full bg-[#059669]" title="Memiliki bukti pembayaran"></span>
+                                        @endif
+                                    </button>
+                                </td>
                             </tr>
                         @endforeach
                     </tbody>
@@ -306,4 +343,141 @@
             />
         @endif
     </section>
+
+    <!-- Modal Detail Transaksi & Preview Bukti -->
+    <div
+        id="trx-detail-modal"
+        class="fixed inset-0 z-50 hidden items-center justify-center bg-[#1E2030]/55 backdrop-blur-[2px] p-4"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="trx-modal-title"
+    >
+        <div class="w-full max-w-2xl bg-white rounded-2xl border border-[#EAE7E1] shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+            <div class="px-5 py-4 border-b border-[#EAE7E1] flex items-center justify-between gap-3">
+                <div>
+                    <h2 id="trx-modal-title" class="text-base font-extrabold text-[#2B2D42]">Detail Transaksi</h2>
+                    <p id="trx-modal-subtitle" class="text-xs font-mono-data text-[#6E7385] mt-0.5">-</p>
+                </div>
+                <button
+                    type="button"
+                    id="trx-modal-close"
+                    class="w-8 h-8 rounded-lg bg-[#F8F7F4] hover:bg-[#EAE7E1] text-[#2B2D42] flex items-center justify-center cursor-pointer"
+                    aria-label="Tutup modal"
+                >
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+            </div>
+
+            <div class="p-5 overflow-y-auto space-y-4">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div class="p-3 rounded-xl bg-[#F8F7F4] border border-[#EAE7E1]">
+                        <div class="text-[#6E7385] font-semibold">Kode Pesanan</div>
+                        <a id="trx-m-order" href="#" class="font-mono-data font-bold text-[#0369A1] hover:underline mt-0.5 inline-block">-</a>
+                    </div>
+                    <div class="p-3 rounded-xl bg-[#F8F7F4] border border-[#EAE7E1]">
+                        <div class="text-[#6E7385] font-semibold">Nominal &amp; Status</div>
+                        <div id="trx-m-nominal" class="font-extrabold text-[#065F46] text-sm tabular-nums mt-0.5">-</div>
+                    </div>
+                    <div class="p-3 rounded-xl bg-[#F8F7F4] border border-[#EAE7E1]">
+                        <div class="text-[#6E7385] font-semibold">Pelanggan</div>
+                        <div id="trx-m-pelanggan" class="font-bold text-[#2B2D42] mt-0.5">-</div>
+                    </div>
+                    <div class="p-3 rounded-xl bg-[#F8F7F4] border border-[#EAE7E1]">
+                        <div class="text-[#6E7385] font-semibold">Teknisi Bertugas</div>
+                        <div id="trx-m-teknisi" class="font-bold text-[#2B2D42] mt-0.5">-</div>
+                    </div>
+                    <div class="p-3 rounded-xl bg-[#F8F7F4] border border-[#EAE7E1]">
+                        <div class="text-[#6E7385] font-semibold">Metode Pembayaran</div>
+                        <div id="trx-m-metode" class="font-bold text-[#2B2D42] mt-0.5">-</div>
+                    </div>
+                    <div class="p-3 rounded-xl bg-[#F8F7F4] border border-[#EAE7E1]">
+                        <div class="text-[#6E7385] font-semibold">Waktu Bayar</div>
+                        <div id="trx-m-waktu" class="font-bold text-[#2B2D42] tabular-nums mt-0.5">-</div>
+                    </div>
+                    <div class="sm:col-span-2 p-3 rounded-xl bg-[#F8F7F4] border border-[#EAE7E1]">
+                        <div class="text-[#6E7385] font-semibold">Dikonfirmasi Oleh</div>
+                        <div id="trx-m-konfirmator" class="font-bold text-[#2B2D42] mt-0.5">-</div>
+                    </div>
+                </div>
+
+                <div>
+                    <div class="flex items-center justify-between mb-2">
+                        <span class="text-xs font-bold text-[#2B2D42]">Preview Bukti Pembayaran</span>
+                        <a id="trx-m-download" href="#" class="hidden text-xs font-bold text-[#0369A1] hover:underline">Unduh Bukti</a>
+                    </div>
+                    <div id="trx-m-bukti-wrap" class="hidden rounded-xl border border-[#EAE7E1] bg-[#F8F7F4] overflow-hidden">
+                        <a id="trx-m-bukti-link" href="#" target="_blank" rel="noopener noreferrer">
+                            <img id="trx-m-bukti-img" src="" alt="Bukti Pembayaran" class="w-full max-h-72 object-contain mx-auto bg-white">
+                        </a>
+                    </div>
+                    <div id="trx-m-bukti-empty" class="rounded-xl border border-dashed border-[#D6D2C9] bg-[#F8F7F4] p-5 text-center text-xs text-[#6E7385]">
+                        Tidak ada file gambar bukti pembayaran pada transaksi ini.
+                    </div>
+                </div>
+            </div>
+
+            <div class="px-5 py-3.5 border-t border-[#EAE7E1] bg-[#F8F7F4] flex items-center justify-between gap-3">
+                <a id="trx-m-page-link" href="#" class="text-xs font-bold text-[#0369A1] hover:underline">Buka Halaman Detail Lengkap</a>
+                <button type="button" id="trx-modal-close-footer" class="h-8 px-4 rounded-lg bg-[#2B2D42] text-white text-xs font-bold cursor-pointer">Tutup</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        (function () {
+            const modal = document.getElementById('trx-detail-modal');
+            if (!modal) return;
+
+            const closeModal = () => {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+            };
+
+            document.getElementById('trx-modal-close')?.addEventListener('click', closeModal);
+            document.getElementById('trx-modal-close-footer')?.addEventListener('click', closeModal);
+            modal.addEventListener('click', (e) => {
+                if (e.target === modal) closeModal();
+            });
+
+            document.querySelectorAll('[data-trx-detail]').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    const data = JSON.parse(btn.getAttribute('data-trx-detail') || '{}');
+                    document.getElementById('trx-modal-subtitle').textContent = `${data.trx_code || '-'} · ${data.status || '-'}`;
+                    const orderEl = document.getElementById('trx-m-order');
+                    orderEl.textContent = data.order_code || '-';
+                    orderEl.href = data.order_url || '#';
+                    document.getElementById('trx-m-nominal').textContent = `${data.nominal || '-'} (${data.status || '-'})`;
+                    document.getElementById('trx-m-pelanggan').textContent = data.pelanggan || '-';
+                    document.getElementById('trx-m-teknisi').textContent = data.teknisi || '-';
+                    document.getElementById('trx-m-metode').textContent = data.metode || '-';
+                    document.getElementById('trx-m-waktu').textContent = data.waktu_bayar || '-';
+                    document.getElementById('trx-m-konfirmator').textContent = data.konfirmator || '-';
+                    document.getElementById('trx-m-page-link').href = data.detail_url || '#';
+
+                    const wrap = document.getElementById('trx-m-bukti-wrap');
+                    const empty = document.getElementById('trx-m-bukti-empty');
+                    const img = document.getElementById('trx-m-bukti-img');
+                    const link = document.getElementById('trx-m-bukti-link');
+                    const dl = document.getElementById('trx-m-download');
+
+                    if (data.has_bukti && data.bukti_url) {
+                        img.src = data.bukti_url;
+                        link.href = data.bukti_url;
+                        dl.href = data.download_url || data.bukti_url;
+                        wrap.classList.remove('hidden');
+                        dl.classList.remove('hidden');
+                        empty.classList.add('hidden');
+                    } else {
+                        img.removeAttribute('src');
+                        wrap.classList.add('hidden');
+                        dl.classList.add('hidden');
+                        empty.classList.remove('hidden');
+                    }
+
+                    modal.classList.remove('hidden');
+                    modal.classList.add('flex');
+                });
+            });
+        })();
+    </script>
 @endsection

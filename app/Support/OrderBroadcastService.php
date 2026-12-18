@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -32,6 +33,62 @@ class OrderBroadcastService
     public static function isTrackableOrderStatus(?string $status): bool
     {
         return $status !== null && in_array($status, self::TRACKABLE_ORDER_STATUSES, true);
+    }
+
+    /**
+     * Menerapkan filter SQL untuk pesanan yang masih aktif secara operasional
+     * ATAU sudah berstatus selesai tetapi belum memiliki pembayaran berstatus settlement.
+     */
+    public static function applyBlockingOrderFilter(Builder $query, string $orderTable = 'orders'): Builder
+    {
+        return $query->where(function (Builder $q) use ($orderTable): void {
+            $q->whereIn("{$orderTable}.status", self::ACTIVE_ORDER_STATUSES)
+                ->orWhere(function (Builder $unpaid) use ($orderTable): void {
+                    $unpaid->where("{$orderTable}.status", 'selesai')
+                        ->whereNotExists(function (Builder $sub) use ($orderTable): void {
+                            $sub->select(DB::raw(1))
+                                ->from('pembayaran')
+                                ->whereColumn('pembayaran.order_id', "{$orderTable}.id")
+                                ->where('pembayaran.status', 'settlement');
+                        });
+                });
+        });
+    }
+
+    /**
+     * Menerapkan filter SQL untuk riwayat pesanan tuntas:
+     * berstatus dibatalkan, ATAU berstatus selesai dan sudah memiliki pembayaran settlement.
+     */
+    public static function applyCompletedHistoryFilter(Builder $query, string $orderTable = 'orders'): Builder
+    {
+        return $query->where(function (Builder $q) use ($orderTable): void {
+            $q->where("{$orderTable}.status", 'dibatalkan')
+                ->orWhere(function (Builder $settled) use ($orderTable): void {
+                    $settled->where("{$orderTable}.status", 'selesai')
+                        ->whereExists(function (Builder $sub) use ($orderTable): void {
+                            $sub->select(DB::raw(1))
+                                ->from('pembayaran')
+                                ->whereColumn('pembayaran.order_id', "{$orderTable}.id")
+                                ->where('pembayaran.status', 'settlement');
+                        });
+                });
+        });
+    }
+
+    /**
+     * Memeriksa apakah teknisi masih memiliki pesanan aktif atau pesanan selesai yang belum lunas.
+     */
+    public static function hasBlockingOrderForTeknisi(int $teknisiId, bool $lockForUpdate = false): bool
+    {
+        $query = self::applyBlockingOrderFilter(
+            DB::table('orders')->where('orders.teknisi_id', $teknisiId)
+        );
+
+        if ($lockForUpdate) {
+            $query->lockForUpdate();
+        }
+
+        return $query->exists();
     }
 
     /**
@@ -131,10 +188,13 @@ class OrderBroadcastService
      */
     public static function getBusyTeknisiIds(): array
     {
-        return DB::table('orders')
-            ->whereNotNull('teknisi_id')
-            ->whereIn('status', self::ACTIVE_ORDER_STATUSES)
-            ->pluck('teknisi_id')
+        $query = DB::table('orders')
+            ->whereNotNull('orders.teknisi_id');
+
+        self::applyBlockingOrderFilter($query);
+
+        return $query
+            ->pluck('orders.teknisi_id')
             ->map(static fn ($id): int => (int) $id)
             ->unique()
             ->values()
@@ -462,10 +522,7 @@ class OrderBroadcastService
             return collect();
         }
 
-        $hasActiveOrder = DB::table('orders')
-            ->where('teknisi_id', (int) $teknisi->id)
-            ->whereIn('status', self::ACTIVE_ORDER_STATUSES)
-            ->exists();
+        $hasActiveOrder = self::hasBlockingOrderForTeknisi((int) $teknisi->id);
 
         if ($hasActiveOrder) {
             return collect();
