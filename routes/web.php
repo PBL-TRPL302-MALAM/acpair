@@ -25,6 +25,10 @@ Route::prefix('admin')->name('admin.')->group(function (): void {
         Route::get('/teknisi/{id}/dokumen/{index?}', [TeknisiVerifikasiController::class, 'dokumen'])
             ->whereNumber('id')
             ->name('teknisi.dokumen');
+        Route::get('/teknisi/{id}/verifikasi-berkas/{jenis}', [TeknisiVerifikasiController::class, 'berkasVerifikasi'])
+            ->whereNumber('id')
+            ->whereIn('jenis', ['foto_kamera_depan', 'ktp', 'sertifikat'])
+            ->name('teknisi.verifikasi-berkas');
         Route::get('/pelanggan/{id}/foto-profil', [PelangganController::class, 'showFotoProfil'])
             ->whereNumber('id')
             ->name('pelanggan.foto-profil');

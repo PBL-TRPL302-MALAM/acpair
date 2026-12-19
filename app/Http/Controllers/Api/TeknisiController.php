@@ -29,6 +29,9 @@ class TeknisiController extends Controller
                 'domisili_kota',
                 'kompetensi',
                 'dokumen_verifikasi',
+                'foto_kamera_depan',
+                'dokumen_ktp',
+                'dokumen_sertifikat',
                 'status_verifikasi',
                 'status_ketersediaan',
                 'latitude',
@@ -106,11 +109,15 @@ class TeknisiController extends Controller
             ],
             'domisili_kota' => ['sometimes', 'nullable', 'string', 'max:100'],
             'kompetensi' => ['sometimes', 'nullable', 'string'],
-            'dokumen_verifikasi' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:5120'],
-            'dokumen_pendukung' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:5120'],
+            'foto_kamera_depan' => ['nullable', 'file', 'image', 'mimes:jpg,jpeg,png,webp', 'mimetypes:image/jpeg,image/png,image/webp', 'max:5120'],
+            'dokumen_ktp' => ['nullable', 'file', 'image', 'mimes:jpg,jpeg,png,webp', 'mimetypes:image/jpeg,image/png,image/webp', 'max:5120'],
+            'dokumen_verifikasi' => ['nullable', 'file', 'image', 'mimes:jpg,jpeg,png,webp', 'mimetypes:image/jpeg,image/png,image/webp', 'max:5120'],
+            'dokumen_sertifikat' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'mimetypes:image/jpeg,image/png,image/webp,application/pdf', 'max:5120'],
+            'dokumen_pendukung' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'mimetypes:image/jpeg,image/png,image/webp,application/pdf', 'max:5120'],
         ]);
 
         $uploaded = AuthController::storeUploadedTeknisiDocuments($request);
+        $fotoKameraDepan = $uploaded['foto_kamera_depan'];
         $primaryDokumen = $uploaded['primary'];
         $secondaryDokumen = $uploaded['secondary'];
 
@@ -132,11 +139,20 @@ class TeknisiController extends Controller
             $updateData['kompetensi'] = trim((string) $validated['kompetensi']);
         }
 
-        if ($primaryDokumen !== null) {
-            $updateData['dokumen_verifikasi'] = $primaryDokumen;
+        if ($fotoKameraDepan !== null) {
+            $updateData['foto_kamera_depan'] = $fotoKameraDepan;
         }
 
-        if ($updateData === [] && $secondaryDokumen === null) {
+        if ($primaryDokumen !== null) {
+            $updateData['dokumen_verifikasi'] = $primaryDokumen;
+            $updateData['dokumen_ktp'] = $primaryDokumen;
+        }
+
+        if ($secondaryDokumen !== null) {
+            $updateData['dokumen_sertifikat'] = $secondaryDokumen;
+        }
+
+        if ($updateData === []) {
             return response()->json([
                 'success' => false,
                 'message' => 'Minimal satu field profil harus dikirim untuk diperbarui',
@@ -145,14 +161,14 @@ class TeknisiController extends Controller
 
         $kolomDiubah = implode(', ', array_keys($updateData));
 
-        DB::transaction(function () use ($id, $updateData, $kolomDiubah, $primaryDokumen, $secondaryDokumen, $request): void {
+        DB::transaction(function () use ($id, $updateData, $kolomDiubah, $fotoKameraDepan, $primaryDokumen, $secondaryDokumen, $request): void {
             if ($updateData !== []) {
                 DB::table('teknisi')
                     ->where('id', $id)
                     ->update($updateData);
             }
 
-            $ketExtra = AuthController::buildDocumentLogSuffix($primaryDokumen, $secondaryDokumen);
+            $ketExtra = AuthController::buildDocumentLogSuffix($primaryDokumen, $secondaryDokumen, $fotoKameraDepan);
 
             AuditLogger::record(
                 aktorTipe: 'teknisi',
@@ -166,16 +182,21 @@ class TeknisiController extends Controller
                 keterangan: "objek=teknisi#{$id}; hasil=berhasil; ket=Profil teknisi diperbarui (kolom: {$kolomDiubah}){$ketExtra}",
                 details: [
                     'updated_fields' => array_keys($updateData),
+                    'foto_kamera_depan' => $fotoKameraDepan,
+                    'dokumen_ktp' => $primaryDokumen,
                     'dokumen_verifikasi' => $primaryDokumen,
+                    'dokumen_sertifikat' => $secondaryDokumen,
                     'dokumen_pendukung' => $secondaryDokumen,
                 ],
                 request: $request
             );
         });
 
-        $finalPrimary = $primaryDokumen ?? $teknisi->dokumen_verifikasi;
-        $dokumenList = AuthController::syncTeknisiDocumentJson($id, $finalPrimary, $secondaryDokumen);
-        $updated = AuthController::fetchTeknisiProfile($id, $secondaryDokumen, $dokumenList);
+        $finalFotoKameraDepan = $fotoKameraDepan ?? ($teknisi->foto_kamera_depan ?? null);
+        $finalPrimary = $primaryDokumen ?? ($teknisi->dokumen_ktp ?? $teknisi->dokumen_verifikasi);
+        $finalSertifikat = $secondaryDokumen ?? ($teknisi->dokumen_sertifikat ?? null);
+        $dokumenList = AuthController::syncTeknisiDocumentJson($id, $finalPrimary, $finalSertifikat, $finalFotoKameraDepan);
+        $updated = AuthController::fetchTeknisiProfile($id, $finalSertifikat, $dokumenList);
 
         if ($updated) {
             $updated->rating_rata = (float) ($updated->rating_rata ?? 0.0);
@@ -282,8 +303,11 @@ class TeknisiController extends Controller
             'pin' => ['nullable', 'digits:6'],
             'domisili_kota' => ['nullable', 'string', 'max:100'],
             'kompetensi' => ['nullable', 'string'],
-            'dokumen_verifikasi' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:5120'],
-            'dokumen_pendukung' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:5120'],
+            'foto_kamera_depan' => ['nullable', 'file', 'image', 'mimes:jpg,jpeg,png,webp', 'mimetypes:image/jpeg,image/png,image/webp', 'max:5120'],
+            'dokumen_ktp' => ['nullable', 'file', 'image', 'mimes:jpg,jpeg,png,webp', 'mimetypes:image/jpeg,image/png,image/webp', 'max:5120'],
+            'dokumen_verifikasi' => ['nullable', 'file', 'image', 'mimes:jpg,jpeg,png,webp', 'mimetypes:image/jpeg,image/png,image/webp', 'max:5120'],
+            'dokumen_sertifikat' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'mimetypes:image/jpeg,image/png,image/webp,application/pdf', 'max:5120'],
+            'dokumen_pendukung' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'mimetypes:image/jpeg,image/png,image/webp,application/pdf', 'max:5120'],
         ]);
 
         $teknisi = DB::table('teknisi')
@@ -322,15 +346,22 @@ class TeknisiController extends Controller
         }
 
         $uploaded = AuthController::storeUploadedTeknisiDocuments($request);
+        $fotoKameraDepan = $uploaded['foto_kamera_depan'];
         $primaryDokumen = $uploaded['primary'];
         $secondaryDokumen = $uploaded['secondary'];
-        $finalPrimary = $primaryDokumen ?? $teknisi->dokumen_verifikasi;
+
+        $finalFotoKameraDepan = $fotoKameraDepan ?? ($teknisi->foto_kamera_depan ?? null);
+        $finalPrimary = $primaryDokumen ?? ($teknisi->dokumen_ktp ?? $teknisi->dokumen_verifikasi);
+        $finalSertifikat = $secondaryDokumen ?? ($teknisi->dokumen_sertifikat ?? null);
 
         $updateData = [
             'nama' => isset($validated['nama']) && trim($validated['nama']) !== '' ? trim($validated['nama']) : $teknisi->nama,
             'domisili_kota' => $validated['domisili_kota'] ?? $teknisi->domisili_kota,
             'kompetensi' => $validated['kompetensi'] ?? $teknisi->kompetensi,
+            'foto_kamera_depan' => $finalFotoKameraDepan,
+            'dokumen_ktp' => $finalPrimary,
             'dokumen_verifikasi' => $finalPrimary,
+            'dokumen_sertifikat' => $finalSertifikat,
             'status_verifikasi' => 'menunggu',
         ];
 
@@ -338,12 +369,12 @@ class TeknisiController extends Controller
             $updateData['pin_hash'] = Hash::make($validated['pin']);
         }
 
-        DB::transaction(function () use ($id, $teknisi, $updateData, $finalPrimary, $primaryDokumen, $secondaryDokumen, $request): void {
+        DB::transaction(function () use ($id, $teknisi, $updateData, $finalFotoKameraDepan, $finalPrimary, $finalSertifikat, $fotoKameraDepan, $primaryDokumen, $secondaryDokumen, $request): void {
             DB::table('teknisi')
                 ->where('id', $id)
                 ->update($updateData);
 
-            $ketExtra = AuthController::buildDocumentLogSuffix($primaryDokumen, $secondaryDokumen);
+            $ketExtra = AuthController::buildDocumentLogSuffix($primaryDokumen, $secondaryDokumen, $fotoKameraDepan);
 
             AuditLogger::record(
                 aktorTipe: 'teknisi',
@@ -359,15 +390,18 @@ class TeknisiController extends Controller
                     'no_telepon' => $teknisi->no_telepon,
                     'status_verifikasi_from' => 'ditolak',
                     'status_verifikasi_to' => 'menunggu',
+                    'foto_kamera_depan' => $finalFotoKameraDepan,
+                    'dokumen_ktp' => $finalPrimary,
                     'dokumen_verifikasi' => $finalPrimary,
-                    'dokumen_pendukung' => $secondaryDokumen,
+                    'dokumen_sertifikat' => $finalSertifikat,
+                    'dokumen_pendukung' => $finalSertifikat,
                 ],
                 request: $request
             );
         });
 
-        $dokumenList = AuthController::syncTeknisiDocumentJson($id, $finalPrimary, $secondaryDokumen);
-        $updated = AuthController::fetchTeknisiProfile($id, $secondaryDokumen, $dokumenList);
+        $dokumenList = AuthController::syncTeknisiDocumentJson($id, $finalPrimary, $finalSertifikat, $finalFotoKameraDepan);
+        $updated = AuthController::fetchTeknisiProfile($id, $finalSertifikat, $dokumenList);
 
         return response()->json([
             'success' => true,
@@ -385,8 +419,11 @@ class TeknisiController extends Controller
         }
 
         $request->validate([
-            'dokumen_verifikasi' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:5120'],
-            'dokumen_pendukung' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:5120'],
+            'foto_kamera_depan' => ['nullable', 'file', 'image', 'mimes:jpg,jpeg,png,webp', 'mimetypes:image/jpeg,image/png,image/webp', 'max:5120'],
+            'dokumen_ktp' => ['nullable', 'file', 'image', 'mimes:jpg,jpeg,png,webp', 'mimetypes:image/jpeg,image/png,image/webp', 'max:5120'],
+            'dokumen_verifikasi' => ['nullable', 'file', 'image', 'mimes:jpg,jpeg,png,webp', 'mimetypes:image/jpeg,image/png,image/webp', 'max:5120'],
+            'dokumen_sertifikat' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'mimetypes:image/jpeg,image/png,image/webp,application/pdf', 'max:5120'],
+            'dokumen_pendukung' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'mimetypes:image/jpeg,image/png,image/webp,application/pdf', 'max:5120'],
         ]);
 
         $teknisi = DB::table('teknisi')
@@ -401,26 +438,32 @@ class TeknisiController extends Controller
         }
 
         $uploaded = AuthController::storeUploadedTeknisiDocuments($request);
+        $fotoKameraDepan = $uploaded['foto_kamera_depan'];
         $primaryDokumen = $uploaded['primary'];
         $secondaryDokumen = $uploaded['secondary'];
 
-        if (! $primaryDokumen && ! $secondaryDokumen) {
+        if (! $fotoKameraDepan && ! $primaryDokumen && ! $secondaryDokumen) {
             return response()->json([
                 'success' => false,
                 'message' => 'Tidak ada file dokumen yang diunggah.',
             ], 422);
         }
 
-        $finalPrimary = $primaryDokumen ?? $teknisi->dokumen_verifikasi;
+        $finalFotoKameraDepan = $fotoKameraDepan ?? ($teknisi->foto_kamera_depan ?? null);
+        $finalPrimary = $primaryDokumen ?? ($teknisi->dokumen_ktp ?? $teknisi->dokumen_verifikasi);
+        $finalSertifikat = $secondaryDokumen ?? ($teknisi->dokumen_sertifikat ?? null);
 
-        DB::transaction(function () use ($id, $teknisi, $finalPrimary, $primaryDokumen, $secondaryDokumen, $request): void {
+        DB::transaction(function () use ($id, $teknisi, $finalFotoKameraDepan, $finalPrimary, $finalSertifikat, $fotoKameraDepan, $primaryDokumen, $secondaryDokumen, $request): void {
             DB::table('teknisi')
                 ->where('id', $id)
                 ->update([
+                    'foto_kamera_depan' => $finalFotoKameraDepan,
+                    'dokumen_ktp' => $finalPrimary,
                     'dokumen_verifikasi' => $finalPrimary,
+                    'dokumen_sertifikat' => $finalSertifikat,
                 ]);
 
-            $ketExtra = AuthController::buildDocumentLogSuffix($primaryDokumen, $secondaryDokumen);
+            $ketExtra = AuthController::buildDocumentLogSuffix($primaryDokumen, $secondaryDokumen, $fotoKameraDepan);
 
             AuditLogger::record(
                 aktorTipe: 'teknisi',
@@ -434,15 +477,18 @@ class TeknisiController extends Controller
                 keterangan: "objek=teknisi#{$id}; hasil=berhasil; ket=Unggah dokumen verifikasi teknisi ({$teknisi->no_telepon}){$ketExtra}",
                 details: [
                     'no_telepon' => $teknisi->no_telepon,
+                    'foto_kamera_depan' => $finalFotoKameraDepan,
+                    'dokumen_ktp' => $finalPrimary,
                     'dokumen_verifikasi' => $finalPrimary,
-                    'dokumen_pendukung' => $secondaryDokumen,
+                    'dokumen_sertifikat' => $finalSertifikat,
+                    'dokumen_pendukung' => $finalSertifikat,
                 ],
                 request: $request
             );
         });
 
-        $dokumenList = AuthController::syncTeknisiDocumentJson($id, $finalPrimary, $secondaryDokumen);
-        $updated = AuthController::fetchTeknisiProfile($id, $secondaryDokumen, $dokumenList);
+        $dokumenList = AuthController::syncTeknisiDocumentJson($id, $finalPrimary, $finalSertifikat, $finalFotoKameraDepan);
+        $updated = AuthController::fetchTeknisiProfile($id, $finalSertifikat, $dokumenList);
 
         return response()->json([
             'success' => true,
@@ -461,6 +507,9 @@ class TeknisiController extends Controller
                 'domisili_kota',
                 'kompetensi',
                 'dokumen_verifikasi',
+                'foto_kamera_depan',
+                'dokumen_ktp',
+                'dokumen_sertifikat',
                 'status_verifikasi',
                 'status_ketersediaan',
                 'latitude',
@@ -487,7 +536,9 @@ class TeknisiController extends Controller
                 'user_id' => $teknisi->id,
                 'no_telepon' => $teknisi->no_telepon,
                 'nama' => $teknisi->nama,
+                'issued_at' => now()->timestamp,
             ], now()->addDays(7));
+            AuthController::trackUserAuthToken('teknisi', (int) $teknisi->id, $token);
 
             return response()->json([
                 'success' => true,

@@ -3,21 +3,563 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Mail\RegistrationOtpMail;
 use App\Support\AuditLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 class AuthController extends Controller
 {
+    private const OTP_TTL_SECONDS = 300;
+    private const OTP_COOLDOWN_SECONDS = 60;
+    private const OTP_MAX_ATTEMPTS = 5;
+    private const OTP_LOCK_SECONDS = 300;
+    private const OTP_VERIFIED_TOKEN_TTL_SECONDS = 900;
+
+    public function sendOtp(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'email' => ['required', 'email:rfc', 'max:255'],
+            'role' => ['nullable', 'in:pelanggan,teknisi'],
+            'purpose' => ['nullable', 'in:register,reset_pin'],
+            'resend' => ['nullable', 'boolean'],
+        ], [
+            'email.required' => 'Email wajib diisi untuk mengirim kode OTP.',
+            'email.email' => 'Format email tidak valid.',
+        ]);
+
+        $email = strtolower(trim((string) $validated['email']));
+        $role = (string) ($validated['role'] ?? 'pelanggan');
+        $purpose = (string) ($validated['purpose'] ?? 'register');
+        $isResend = (bool) ($validated['resend'] ?? false);
+        $table = $role === 'teknisi' ? 'teknisi' : 'pelanggan';
+
+        if ($purpose === 'reset_pin') {
+            $accountExists = DB::table($table)->where('email', $email)->exists();
+            if (! $accountExists) {
+                return response()->json([
+                    'success' => false,
+                    'code' => 'EMAIL_NOT_FOUND',
+                    'message' => 'Email belum terdaftar pada akun tersebut.',
+                ], 404);
+            }
+        } else {
+            $alreadyRegistered = DB::table($table)
+                ->where('email', $email)
+                ->when($role === 'teknisi', fn ($q) => $q->where('status_verifikasi', '!=', 'ditolak'))
+                ->exists();
+            if ($alreadyRegistered) {
+                return response()->json([
+                    'success' => false,
+                    'code' => 'EMAIL_ALREADY_REGISTERED',
+                    'message' => 'Email sudah terdaftar.',
+                ], 422);
+            }
+        }
+
+        $nowTs = now()->timestamp;
+        $cacheKey = self::otpCacheKey($purpose, $role, $email);
+        $lockKey = self::otpLockCacheKey($purpose, $role, $email);
+
+        $lockedUntil = (int) Cache::get($lockKey, 0);
+        if ($lockedUntil > $nowTs) {
+            $lockRemaining = $lockedUntil - $nowTs;
+
+            return response()->json([
+                'success' => false,
+                'code' => 'OTP_LOCKED',
+                'message' => "Terlalu banyak percobaan OTP salah. Tunggu {$lockRemaining} detik sebelum meminta kode OTP baru.",
+                'data' => [
+                    'email' => $email,
+                    'role' => $role,
+                    'purpose' => $purpose,
+                    'ttl_seconds' => 0,
+                    'cooldown_seconds' => $lockRemaining,
+                    'lock_seconds' => $lockRemaining,
+                    'attempts_remaining' => 0,
+                ],
+            ], 429);
+        }
+
+        $existing = Cache::get($cacheKey);
+        if (is_array($existing)) {
+            $expiresAt = (int) ($existing['expires_at'] ?? 0);
+            $cooldownUntil = (int) ($existing['cooldown_until'] ?? 0);
+            $attempts = (int) ($existing['attempts'] ?? 0);
+            $maxAttempts = (int) ($existing['max_attempts'] ?? self::OTP_MAX_ATTEMPTS);
+
+            $ttlRemaining = max(0, $expiresAt - $nowTs);
+            $cooldownRemaining = max(0, $cooldownUntil - $nowTs);
+
+            // Idempoten / reusable: selama belum expired & belum lewat batas percobaan,
+            // jangan me-regenerate OTP baru ketika layar dibuka ulang atau masih dalam cooldown.
+            if ($ttlRemaining > 0 && $attempts < $maxAttempts && (! $isResend || $cooldownRemaining > 0)) {
+                return response()->json([
+                    'success' => true,
+                    'reused' => true,
+                    'message' => $cooldownRemaining > 0 && $isResend
+                        ? "Tunggu {$cooldownRemaining} detik sebelum mengirim ulang kode OTP."
+                        : 'Kode OTP masih aktif. Silakan periksa email Anda.',
+                    'data' => [
+                        'email' => $email,
+                        'role' => $role,
+                        'purpose' => $purpose,
+                        'ttl_seconds' => $ttlRemaining,
+                        'cooldown_seconds' => $cooldownRemaining,
+                        'attempts_remaining' => max(0, $maxAttempts - $attempts),
+                        'expires_at' => now()->setTimestamp($expiresAt)->toIso8601String(),
+                    ],
+                ]);
+            }
+
+            if ($attempts >= $maxAttempts && $cooldownRemaining > 0) {
+                return response()->json([
+                    'success' => false,
+                    'code' => 'OTP_COOLDOWN_ACTIVE',
+                    'message' => "Batas percobaan tercapai. Tunggu {$cooldownRemaining} detik sebelum meminta kode OTP baru.",
+                    'data' => [
+                        'email' => $email,
+                        'role' => $role,
+                        'purpose' => $purpose,
+                        'ttl_seconds' => $ttlRemaining,
+                        'cooldown_seconds' => $cooldownRemaining,
+                        'attempts_remaining' => 0,
+                    ],
+                ], 429);
+            }
+        }
+
+        $otpCode = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+        $expiresAt = $nowTs + self::OTP_TTL_SECONDS;
+        $cooldownUntil = $nowTs + self::OTP_COOLDOWN_SECONDS;
+
+        Cache::put($cacheKey, [
+            'email' => $email,
+            'role' => $role,
+            'purpose' => $purpose,
+            'code_hash' => Hash::make($otpCode),
+            'attempts' => 0,
+            'max_attempts' => self::OTP_MAX_ATTEMPTS,
+            'created_at' => $nowTs,
+            'last_sent_at' => $nowTs,
+            'expires_at' => $expiresAt,
+            'cooldown_until' => $cooldownUntil,
+        ], now()->addSeconds(self::OTP_TTL_SECONDS));
+
+        self::sendOtpMailWithFallback($email, new RegistrationOtpMail(
+            otpCode: $otpCode,
+            ttlMinutes: (int) (self::OTP_TTL_SECONDS / 60),
+            role: $role,
+            purpose: $purpose
+        ));
+
+        return response()->json([
+            'success' => true,
+            'reused' => false,
+            'message' => 'Kode OTP berhasil dikirim ke email Anda.',
+            'data' => [
+                'email' => $email,
+                'role' => $role,
+                'purpose' => $purpose,
+                'ttl_seconds' => self::OTP_TTL_SECONDS,
+                'cooldown_seconds' => self::OTP_COOLDOWN_SECONDS,
+                'attempts_remaining' => self::OTP_MAX_ATTEMPTS,
+                'expires_at' => now()->setTimestamp($expiresAt)->toIso8601String(),
+            ],
+        ]);
+    }
+
+    public function verifyOtp(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'email' => ['required', 'email:rfc', 'max:255'],
+            'otp' => ['required_without:code', 'nullable', 'digits:6'],
+            'code' => ['required_without:otp', 'nullable', 'digits:6'],
+            'role' => ['nullable', 'in:pelanggan,teknisi'],
+            'purpose' => ['nullable', 'in:register,reset_pin'],
+        ], [
+            'email.required' => 'Email wajib diisi.',
+            'email.email' => 'Format email tidak valid.',
+            'otp.required_without' => 'Kode OTP wajib diisi.',
+            'otp.digits' => 'Kode OTP harus terdiri dari 6 digit.',
+            'code.required_without' => 'Kode OTP wajib diisi.',
+            'code.digits' => 'Kode OTP harus terdiri dari 6 digit.',
+        ]);
+
+        $email = strtolower(trim((string) $validated['email']));
+        $role = (string) ($validated['role'] ?? 'pelanggan');
+        $purpose = (string) ($validated['purpose'] ?? 'register');
+        $inputCode = (string) ($validated['otp'] ?? $validated['code'] ?? '');
+        $nowTs = now()->timestamp;
+        $cacheKey = self::otpCacheKey($purpose, $role, $email);
+        $lockKey = self::otpLockCacheKey($purpose, $role, $email);
+
+        $lockedUntil = (int) Cache::get($lockKey, 0);
+        if ($lockedUntil > $nowTs) {
+            $lockRemaining = $lockedUntil - $nowTs;
+
+            return response()->json([
+                'success' => false,
+                'code' => 'OTP_LOCKED',
+                'message' => "Verifikasi OTP terkunci sementara karena terlalu banyak percobaan salah. Coba lagi dalam {$lockRemaining} detik.",
+                'data' => [
+                    'email' => $email,
+                    'role' => $role,
+                    'purpose' => $purpose,
+                    'ttl_seconds' => 0,
+                    'cooldown_seconds' => $lockRemaining,
+                    'lock_seconds' => $lockRemaining,
+                    'attempts_remaining' => 0,
+                ],
+            ], 429);
+        }
+
+        $record = Cache::get($cacheKey);
+        if (! is_array($record)) {
+            return response()->json([
+                'success' => false,
+                'code' => 'OTP_EXPIRED',
+                'message' => 'Kode OTP tidak ditemukan atau sudah kedaluwarsa. Silakan minta kode baru.',
+                'data' => [
+                    'email' => $email,
+                    'role' => $role,
+                    'purpose' => $purpose,
+                    'ttl_seconds' => 0,
+                    'cooldown_seconds' => 0,
+                    'attempts_remaining' => 0,
+                ],
+            ], 422);
+        }
+
+        $expiresAt = (int) ($record['expires_at'] ?? 0);
+        $cooldownUntil = (int) ($record['cooldown_until'] ?? 0);
+        $attempts = (int) ($record['attempts'] ?? 0);
+        $maxAttempts = (int) ($record['max_attempts'] ?? self::OTP_MAX_ATTEMPTS);
+
+        $ttlRemaining = max(0, $expiresAt - $nowTs);
+        $cooldownRemaining = max(0, $cooldownUntil - $nowTs);
+
+        if ($ttlRemaining <= 0) {
+            Cache::forget($cacheKey);
+
+            return response()->json([
+                'success' => false,
+                'code' => 'OTP_EXPIRED',
+                'message' => 'Kode OTP sudah kedaluwarsa. Silakan minta kode baru.',
+                'data' => [
+                    'email' => $email,
+                    'role' => $role,
+                    'purpose' => $purpose,
+                    'ttl_seconds' => 0,
+                    'cooldown_seconds' => 0,
+                    'attempts_remaining' => 0,
+                ],
+            ], 422);
+        }
+
+        if ($attempts >= $maxAttempts) {
+            return response()->json([
+                'success' => false,
+                'code' => 'OTP_MAX_ATTEMPTS',
+                'message' => 'Batas percobaan verifikasi OTP telah tercapai. Silakan minta kode OTP baru.',
+                'data' => [
+                    'email' => $email,
+                    'role' => $role,
+                    'purpose' => $purpose,
+                    'ttl_seconds' => $ttlRemaining,
+                    'cooldown_seconds' => $cooldownRemaining,
+                    'attempts_remaining' => 0,
+                ],
+            ], 429);
+        }
+
+        if (! Hash::check($inputCode, (string) ($record['code_hash'] ?? ''))) {
+            $attempts++;
+            $record['attempts'] = $attempts;
+
+            if ($attempts >= $maxAttempts) {
+                Cache::forget($cacheKey);
+                $lockUntil = $nowTs + self::OTP_LOCK_SECONDS;
+                Cache::put($lockKey, $lockUntil, now()->addSeconds(self::OTP_LOCK_SECONDS));
+
+                return response()->json([
+                    'success' => false,
+                    'code' => 'OTP_LOCKED',
+                    'message' => 'Batas percobaan OTP (5 kali) terlampaui. Akun dikunci sementara selama ' . self::OTP_LOCK_SECONDS . ' detik.',
+                    'data' => [
+                        'email' => $email,
+                        'role' => $role,
+                        'purpose' => $purpose,
+                        'ttl_seconds' => 0,
+                        'cooldown_seconds' => self::OTP_LOCK_SECONDS,
+                        'lock_seconds' => self::OTP_LOCK_SECONDS,
+                        'attempts_remaining' => 0,
+                    ],
+                ], 429);
+            }
+
+            Cache::put($cacheKey, $record, now()->addSeconds($ttlRemaining));
+
+            return response()->json([
+                'success' => false,
+                'code' => 'OTP_INVALID',
+                'message' => 'Kode OTP tidak sesuai.',
+                'data' => [
+                    'email' => $email,
+                    'role' => $role,
+                    'purpose' => $purpose,
+                    'ttl_seconds' => $ttlRemaining,
+                    'cooldown_seconds' => $cooldownRemaining,
+                    'attempts_remaining' => max(0, $maxAttempts - $attempts),
+                ],
+            ], 422);
+        }
+
+        Cache::forget($cacheKey);
+        Cache::forget($lockKey);
+
+        $verifiedToken = Str::random(64);
+        $verifiedExpiresAt = $nowTs + self::OTP_VERIFIED_TOKEN_TTL_SECONDS;
+
+        Cache::put(self::otpVerifiedCacheKey($verifiedToken), [
+            'email' => $email,
+            'role' => $role,
+            'purpose' => $purpose,
+            'verified_at' => $nowTs,
+            'expires_at' => $verifiedExpiresAt,
+        ], now()->addSeconds(self::OTP_VERIFIED_TOKEN_TTL_SECONDS));
+
+        $verifiedMessage = $role === 'teknisi' && $purpose === 'register'
+            ? 'Email berhasil diverifikasi. Lanjutkan pendaftaran untuk menunggu verifikasi berkas oleh Admin.'
+            : 'Email berhasil diverifikasi.';
+
+        return response()->json([
+            'success' => true,
+            'message' => $verifiedMessage,
+            'email_verified' => true,
+            'otp_verified_token' => $verifiedToken,
+            'data' => [
+                'email' => $email,
+                'role' => $role,
+                'purpose' => $purpose,
+                'email_verified' => true,
+                'siap_menerima_order' => false,
+                'otp_verified_token' => $verifiedToken,
+                'ttl_seconds' => self::OTP_VERIFIED_TOKEN_TTL_SECONDS,
+                'cooldown_seconds' => 0,
+            ],
+        ]);
+    }
+
+    public function resetPin(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'email' => ['required', 'email:rfc', 'max:255'],
+            'role' => ['nullable', 'in:pelanggan,teknisi'],
+            'otp_verified_token' => ['required', 'string'],
+            'pin' => ['required_without:pin_baru', 'nullable', 'digits:6'],
+            'pin_baru' => ['required_without:pin', 'nullable', 'digits:6'],
+        ], [
+            'email.required' => 'Email wajib diisi.',
+            'email.email' => 'Format email tidak valid.',
+            'otp_verified_token.required' => 'Bukti verifikasi OTP wajib disertakan.',
+            'pin.required_without' => 'PIN baru wajib diisi.',
+            'pin.digits' => 'PIN baru harus terdiri dari 6 digit angka.',
+            'pin_baru.required_without' => 'PIN baru wajib diisi.',
+            'pin_baru.digits' => 'PIN baru harus terdiri dari 6 digit angka.',
+        ]);
+
+        $email = strtolower(trim((string) $validated['email']));
+        $role = (string) ($validated['role'] ?? 'pelanggan');
+        $newPin = (string) ($validated['pin'] ?? $validated['pin_baru'] ?? '');
+
+        if (! self::validateOtpVerifiedToken((string) $validated['otp_verified_token'], $email, $role, 'reset_pin')) {
+            return response()->json([
+                'success' => false,
+                'code' => 'OTP_VERIFICATION_REQUIRED',
+                'message' => 'Token verifikasi OTP untuk reset PIN tidak valid, sudah kedaluwarsa, atau tidak cocok.',
+                'errors' => [
+                    'otp_verified_token' => ['Token verifikasi OTP tidak valid atau sudah kedaluwarsa.'],
+                ],
+            ], 422);
+        }
+
+        $table = $role === 'teknisi' ? 'teknisi' : 'pelanggan';
+        $user = DB::table($table)
+            ->select('id', 'no_telepon', 'email', 'nama')
+            ->where('email', $email)
+            ->first();
+
+        if (! $user) {
+            return response()->json([
+                'success' => false,
+                'code' => 'EMAIL_NOT_FOUND',
+                'message' => 'Akun dengan email tersebut tidak ditemukan.',
+            ], 404);
+        }
+
+        DB::transaction(function () use ($table, $user, $role, $newPin, $email, $request): void {
+            DB::table($table)
+                ->where('id', $user->id)
+                ->update([
+                    'pin_hash' => Hash::make($newPin),
+                ]);
+
+            AuditLogger::record(
+                aktorTipe: $role,
+                aktorId: (int) $user->id,
+                aksi: 'reset_pin',
+                eventType: AuditLogger::EVENT_DATA_UPDATE,
+                objectType: $role,
+                objectId: (int) $user->id,
+                result: AuditLogger::RESULT_SUCCESS,
+                statusCode: 200,
+                keterangan: "objek={$role}#{$user->id}; hasil=berhasil; ket=Reset PIN melalui OTP email ({$email})",
+                details: [
+                    'role' => $role,
+                    'email' => $email,
+                    'no_telepon' => $user->no_telepon,
+                ],
+                request: $request
+            );
+        });
+
+        self::revokeUserAuthTokens($role, (int) $user->id);
+        Cache::forget(self::otpVerifiedCacheKey((string) $validated['otp_verified_token']));
+
+        return response()->json([
+            'success' => true,
+            'message' => 'PIN berhasil diatur ulang. Silakan login menggunakan nomor telepon dan PIN baru Anda.',
+        ]);
+    }
+
+    private static function otpCacheKey(string $purpose, string $role, string $email): string
+    {
+        return 'otp_reg_' . hash('sha256', $purpose . '|' . $role . '|' . strtolower(trim($email)));
+    }
+
+    private static function otpLockCacheKey(string $purpose, string $role, string $email): string
+    {
+        return 'otp_lock_' . hash('sha256', $purpose . '|' . $role . '|' . strtolower(trim($email)));
+    }
+
+    private static function sendOtpMailWithFallback(string $email, RegistrationOtpMail $mailable): void
+    {
+        try {
+            Mail::to($email)->send($mailable);
+        } catch (\Throwable $e) {
+            $defaultMailer = (string) config('mail.default', 'log');
+            Log::warning('Pengiriman email OTP gagal pada mailer utama, fallback ke log mailer.', [
+                'mailer' => $defaultMailer,
+                'email' => $email,
+                'error' => $e->getMessage(),
+            ]);
+
+            if ($defaultMailer !== 'log') {
+                Mail::mailer('log')->to($email)->send($mailable);
+            } else {
+                throw $e;
+            }
+        }
+    }
+
+    public static function normalizePhoneNumber(string $rawPhone): string
+    {
+        $digits = preg_replace('/[^0-9]/', '', trim($rawPhone)) ?? '';
+        if ($digits === '') {
+            return '';
+        }
+
+        if (str_starts_with($digits, '0')) {
+            return '62' . substr($digits, 1);
+        }
+
+        if (str_starts_with($digits, '8')) {
+            return '62' . $digits;
+        }
+
+        return $digits;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public static function phoneLookupCandidates(string $rawPhone): array
+    {
+        $trimmed = trim($rawPhone);
+        $normalized = self::normalizePhoneNumber($trimmed);
+        $candidates = [$trimmed, $normalized];
+
+        if (str_starts_with($normalized, '62') && strlen($normalized) > 2) {
+            $candidates[] = '0' . substr($normalized, 2);
+        }
+
+        return array_values(array_unique(array_filter($candidates, fn (string $v): bool => $v !== '')));
+    }
+
+    private static function otpVerifiedCacheKey(string $token): string
+    {
+        return 'otp_verified_' . $token;
+    }
+
+    private static function validateOtpVerifiedToken(string $token, string $email, string $role, string $purpose = 'register'): bool
+    {
+        $payload = Cache::get(self::otpVerifiedCacheKey($token));
+        if (! is_array($payload)) {
+            return false;
+        }
+
+        $normalizedEmail = strtolower(trim($email));
+        $expiresAt = (int) ($payload['expires_at'] ?? 0);
+
+        return ($payload['email'] ?? null) === $normalizedEmail
+            && ($payload['role'] ?? null) === $role
+            && ($payload['purpose'] ?? 'register') === $purpose
+            && $expiresAt > now()->timestamp;
+    }
+
+    public static function trackUserAuthToken(string $role, int $userId, string $token): void
+    {
+        $indexKey = "user_auth_tokens_{$role}_{$userId}";
+        $tokens = Cache::get($indexKey, []);
+        if (! is_array($tokens)) {
+            $tokens = [];
+        }
+        $tokens[] = $token;
+        $tokens = array_values(array_unique(array_slice($tokens, -20)));
+        Cache::put($indexKey, $tokens, now()->addDays(7));
+    }
+
+    public static function revokeUserAuthTokens(string $role, int $userId): void
+    {
+        Cache::put("auth_pin_reset_at_{$role}_{$userId}", now()->timestamp, now()->addDays(7));
+
+        $indexKey = "user_auth_tokens_{$role}_{$userId}";
+        $tokens = Cache::get($indexKey, []);
+        if (is_array($tokens)) {
+            foreach ($tokens as $oldToken) {
+                if (is_string($oldToken) && $oldToken !== '') {
+                    Cache::forget("auth_token_{$oldToken}");
+                }
+            }
+        }
+        Cache::forget($indexKey);
+    }
+
     public function registerPelanggan(Request $request): JsonResponse
     {
         $validated = $request->validate([
             'nama' => ['required', 'string', 'max:255'],
-            'no_telepon' => ['required', 'string', 'max:20', 'unique:pelanggan,no_telepon'],
+            'no_telepon' => ['required', 'string', 'max:20'],
+            'email' => ['required', 'email:rfc', 'max:255', Rule::unique('pelanggan', 'email')],
+            'otp_verified_token' => ['required', 'string'],
             'pin' => ['required', 'digits:6'],
             'alamat_detail' => ['nullable', 'string'],
             'lokasi_lat' => ['nullable', 'numeric'],
@@ -25,13 +567,42 @@ class AuthController extends Controller
             'foto_profil' => PelangganController::profilePhotoValidationRules(false),
             'foto' => PelangganController::profilePhotoValidationRules(false),
             'avatar' => PelangganController::profilePhotoValidationRules(false),
+        ], [
+            'email.required' => 'Email wajib diisi.',
+            'email.email' => 'Format email tidak valid.',
+            'email.unique' => 'Email sudah terdaftar.',
+            'otp_verified_token.required' => 'Verifikasi OTP email wajib diselesaikan sebelum mendaftar.',
         ]);
+
+        $normalizedPhone = self::normalizePhoneNumber((string) $validated['no_telepon']);
+        if ($normalizedPhone === '' || DB::table('pelanggan')->whereIn('no_telepon', self::phoneLookupCandidates((string) $validated['no_telepon']))->exists()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Nomor telepon sudah terdaftar atau tidak valid.',
+                'errors' => [
+                    'no_telepon' => ['Nomor telepon sudah terdaftar atau tidak valid.'],
+                ],
+            ], 422);
+        }
+
+        $normalizedEmail = strtolower(trim((string) $validated['email']));
+        if (! self::validateOtpVerifiedToken((string) $validated['otp_verified_token'], $normalizedEmail, 'pelanggan')) {
+            return response()->json([
+                'success' => false,
+                'code' => 'OTP_VERIFICATION_REQUIRED',
+                'message' => 'Token verifikasi OTP tidak valid, sudah kedaluwarsa, atau tidak cocok dengan email.',
+                'errors' => [
+                    'otp_verified_token' => ['Token verifikasi OTP tidak valid atau sudah kedaluwarsa.'],
+                ],
+            ], 422);
+        }
 
         $now = now();
 
-        $pelangganId = DB::transaction(function () use ($validated, $now, $request): int {
+        $pelangganId = DB::transaction(function () use ($validated, $normalizedPhone, $normalizedEmail, $now, $request): int {
             $id = DB::table('pelanggan')->insertGetId([
-                'no_telepon' => $validated['no_telepon'],
+                'no_telepon' => $normalizedPhone,
+                'email' => $normalizedEmail,
                 'pin_hash' => Hash::make($validated['pin']),
                 'nama' => $validated['nama'],
                 'foto_profil' => null,
@@ -61,6 +632,7 @@ class AuthController extends Controller
                 details: [
                     'nama' => $validated['nama'],
                     'no_telepon' => $validated['no_telepon'],
+                    'email' => $normalizedEmail,
                     'foto_profil_path' => $storedFotoPath,
                 ],
                 request: $request,
@@ -70,10 +642,13 @@ class AuthController extends Controller
             return $id;
         });
 
+        Cache::forget(self::otpVerifiedCacheKey((string) $validated['otp_verified_token']));
+
         $pelanggan = DB::table('pelanggan')
             ->select(
                 'id',
                 'no_telepon',
+                'email',
                 'nama',
                 'foto_profil',
                 'alamat_detail',
@@ -100,15 +675,63 @@ class AuthController extends Controller
         $validated = $request->validate([
             'nama' => ['required', 'string', 'max:255'],
             'no_telepon' => ['required', 'string', 'max:20'],
+            'email' => ['required', 'email:rfc', 'max:255'],
+            'otp_verified_token' => ['required', 'string'],
             'pin' => ['required', 'digits:6'],
             'domisili_kota' => ['nullable', 'string', 'max:100'],
             'kompetensi' => ['nullable', 'string'],
-            'dokumen_verifikasi' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:5120'],
-            'dokumen_pendukung' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:5120'],
+            'foto_kamera_depan' => ['required', 'file', 'image', 'mimes:jpg,jpeg,png,webp', 'mimetypes:image/jpeg,image/png,image/webp', 'max:5120'],
+            'dokumen_ktp' => ['required_without:dokumen_verifikasi', 'nullable', 'file', 'image', 'mimes:jpg,jpeg,png,webp', 'mimetypes:image/jpeg,image/png,image/webp', 'max:5120'],
+            'dokumen_verifikasi' => ['required_without:dokumen_ktp', 'nullable', 'file', 'image', 'mimes:jpg,jpeg,png,webp', 'mimetypes:image/jpeg,image/png,image/webp', 'max:5120'],
+            'dokumen_sertifikat' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'mimetypes:image/jpeg,image/png,image/webp,application/pdf', 'max:5120'],
+            'dokumen_pendukung' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'mimetypes:image/jpeg,image/png,image/webp,application/pdf', 'max:5120'],
+        ], [
+            'email.required' => 'Email wajib diisi.',
+            'email.email' => 'Format email tidak valid.',
+            'otp_verified_token.required' => 'Verifikasi OTP email wajib diselesaikan sebelum mendaftar.',
+            'foto_kamera_depan.required' => 'Foto kamera depan wajib diunggah untuk verifikasi teknisi.',
+            'foto_kamera_depan.image' => 'Foto kamera depan harus berupa file gambar yang valid.',
+            'foto_kamera_depan.mimes' => 'Foto kamera depan harus berformat JPG, JPEG, PNG, atau WEBP.',
+            'foto_kamera_depan.max' => 'Ukuran foto kamera depan maksimal 5 MB.',
+            'dokumen_ktp.required_without' => 'Foto KTP wajib diunggah untuk verifikasi teknisi.',
+            'dokumen_ktp.image' => 'Foto KTP harus berupa file gambar yang valid.',
+            'dokumen_ktp.mimes' => 'Foto KTP harus berformat JPG, JPEG, PNG, atau WEBP.',
+            'dokumen_ktp.max' => 'Ukuran foto KTP maksimal 5 MB.',
+            'dokumen_verifikasi.required_without' => 'Foto KTP wajib diunggah untuk verifikasi teknisi.',
+            'dokumen_verifikasi.image' => 'Foto KTP harus berupa file gambar yang valid.',
+            'dokumen_verifikasi.mimes' => 'Foto KTP harus berformat JPG, JPEG, PNG, atau WEBP.',
+            'dokumen_verifikasi.max' => 'Ukuran foto KTP maksimal 5 MB.',
+            'dokumen_sertifikat.mimes' => 'Sertifikat harus berformat JPG, JPEG, PNG, WEBP, atau PDF.',
+            'dokumen_sertifikat.max' => 'Ukuran file sertifikat maksimal 5 MB.',
+            'dokumen_pendukung.mimes' => 'Sertifikat harus berformat JPG, JPEG, PNG, WEBP, atau PDF.',
+            'dokumen_pendukung.max' => 'Ukuran file sertifikat maksimal 5 MB.',
         ]);
 
+        $normalizedEmail = strtolower(trim((string) $validated['email']));
+        if (! self::validateOtpVerifiedToken((string) $validated['otp_verified_token'], $normalizedEmail, 'teknisi')) {
+            return response()->json([
+                'success' => false,
+                'code' => 'OTP_VERIFICATION_REQUIRED',
+                'message' => 'Token verifikasi OTP tidak valid, sudah kedaluwarsa, atau tidak cocok dengan email.',
+                'errors' => [
+                    'otp_verified_token' => ['Token verifikasi OTP tidak valid atau sudah kedaluwarsa.'],
+                ],
+            ], 422);
+        }
+
+        $normalizedPhone = self::normalizePhoneNumber((string) $validated['no_telepon']);
+        if ($normalizedPhone === '') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Nomor telepon tidak valid.',
+                'errors' => [
+                    'no_telepon' => ['Nomor telepon tidak valid.'],
+                ],
+            ], 422);
+        }
+
         $existing = DB::table('teknisi')
-            ->where('no_telepon', $validated['no_telepon'])
+            ->whereIn('no_telepon', self::phoneLookupCandidates((string) $validated['no_telepon']))
             ->first();
 
         if ($existing && $existing->status_verifikasi !== 'ditolak') {
@@ -121,28 +744,50 @@ class AuthController extends Controller
             ], 422);
         }
 
+        $emailConflict = DB::table('teknisi')
+            ->where('email', $normalizedEmail)
+            ->when($existing, fn ($q) => $q->where('id', '!=', $existing->id))
+            ->exists();
+
+        if ($emailConflict) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Email sudah terdaftar.',
+                'errors' => [
+                    'email' => ['Email sudah terdaftar.'],
+                ],
+            ], 422);
+        }
+
         $uploaded = self::storeUploadedTeknisiDocuments($request);
+        $fotoKameraDepan = $uploaded['foto_kamera_depan'];
         $primaryDokumen = $uploaded['primary'];
         $secondaryDokumen = $uploaded['secondary'];
         $now = now();
 
         if ($existing && $existing->status_verifikasi === 'ditolak') {
             $teknisiId = (int) $existing->id;
-            $finalPrimary = $primaryDokumen ?? $existing->dokumen_verifikasi;
+            $finalFotoKameraDepan = $fotoKameraDepan ?? ($existing->foto_kamera_depan ?? null);
+            $finalPrimary = $primaryDokumen ?? ($existing->dokumen_ktp ?? $existing->dokumen_verifikasi);
+            $finalSertifikat = $secondaryDokumen ?? ($existing->dokumen_sertifikat ?? null);
 
-            DB::transaction(function () use ($teknisiId, $validated, $existing, $finalPrimary, $primaryDokumen, $secondaryDokumen, $now, $request): void {
+            DB::transaction(function () use ($teknisiId, $validated, $normalizedEmail, $existing, $finalFotoKameraDepan, $finalPrimary, $finalSertifikat, $fotoKameraDepan, $primaryDokumen, $secondaryDokumen, $now, $request): void {
                 DB::table('teknisi')
                     ->where('id', $teknisiId)
                     ->update([
+                        'email' => $normalizedEmail,
                         'pin_hash' => Hash::make($validated['pin']),
                         'nama' => $validated['nama'],
                         'domisili_kota' => $validated['domisili_kota'] ?? $existing->domisili_kota,
                         'kompetensi' => $validated['kompetensi'] ?? $existing->kompetensi,
                         'dokumen_verifikasi' => $finalPrimary,
+                        'foto_kamera_depan' => $finalFotoKameraDepan,
+                        'dokumen_ktp' => $finalPrimary,
+                        'dokumen_sertifikat' => $finalSertifikat,
                         'status_verifikasi' => 'menunggu',
                     ]);
 
-                $ketExtra = self::buildDocumentLogSuffix($primaryDokumen, $secondaryDokumen);
+                $ketExtra = self::buildDocumentLogSuffix($primaryDokumen, $secondaryDokumen, $fotoKameraDepan);
 
                 AuditLogger::record(
                     aktorTipe: 'teknisi',
@@ -160,16 +805,21 @@ class AuthController extends Controller
                         'domisili_kota' => $validated['domisili_kota'] ?? $existing->domisili_kota,
                         'status_verifikasi_from' => 'ditolak',
                         'status_verifikasi_to' => 'menunggu',
+                        'foto_kamera_depan' => $finalFotoKameraDepan,
+                        'dokumen_ktp' => $finalPrimary,
                         'dokumen_verifikasi' => $finalPrimary,
-                        'dokumen_pendukung' => $secondaryDokumen,
+                        'dokumen_sertifikat' => $finalSertifikat,
+                        'dokumen_pendukung' => $finalSertifikat,
                     ],
                     request: $request,
                     createdAt: $now
                 );
             });
 
-            $dokumenList = self::syncTeknisiDocumentJson($teknisiId, $finalPrimary, $secondaryDokumen);
-            $teknisi = self::fetchTeknisiProfile($teknisiId, $secondaryDokumen, $dokumenList);
+            Cache::forget(self::otpVerifiedCacheKey((string) $validated['otp_verified_token']));
+
+            $dokumenList = self::syncTeknisiDocumentJson($teknisiId, $finalPrimary, $finalSertifikat, $finalFotoKameraDepan);
+            $teknisi = self::fetchTeknisiProfile($teknisiId, $finalSertifikat, $dokumenList);
 
             return response()->json([
                 'success' => true,
@@ -180,14 +830,18 @@ class AuthController extends Controller
             ], 200);
         }
 
-        $teknisiId = DB::transaction(function () use ($validated, $primaryDokumen, $secondaryDokumen, $now, $request): int {
+        $teknisiId = DB::transaction(function () use ($validated, $normalizedPhone, $normalizedEmail, $fotoKameraDepan, $primaryDokumen, $secondaryDokumen, $now, $request): int {
             $id = DB::table('teknisi')->insertGetId([
-                'no_telepon' => $validated['no_telepon'],
+                'no_telepon' => $normalizedPhone,
+                'email' => $normalizedEmail,
                 'pin_hash' => Hash::make($validated['pin']),
                 'nama' => $validated['nama'],
                 'domisili_kota' => $validated['domisili_kota'] ?? null,
                 'kompetensi' => $validated['kompetensi'] ?? null,
                 'dokumen_verifikasi' => $primaryDokumen,
+                'foto_kamera_depan' => $fotoKameraDepan,
+                'dokumen_ktp' => $primaryDokumen,
+                'dokumen_sertifikat' => $secondaryDokumen,
                 'status_verifikasi' => 'menunggu',
                 'status_ketersediaan' => 'offline',
                 'latitude' => null,
@@ -196,7 +850,7 @@ class AuthController extends Controller
                 'created_at' => $now,
             ]);
 
-            $ketExtra = self::buildDocumentLogSuffix($primaryDokumen, $secondaryDokumen);
+            $ketExtra = self::buildDocumentLogSuffix($primaryDokumen, $secondaryDokumen, $fotoKameraDepan);
 
             AuditLogger::record(
                 aktorTipe: 'teknisi',
@@ -213,7 +867,10 @@ class AuthController extends Controller
                     'no_telepon' => $validated['no_telepon'],
                     'domisili_kota' => $validated['domisili_kota'] ?? null,
                     'status_verifikasi' => 'menunggu',
+                    'foto_kamera_depan' => $fotoKameraDepan,
+                    'dokumen_ktp' => $primaryDokumen,
                     'dokumen_verifikasi' => $primaryDokumen,
+                    'dokumen_sertifikat' => $secondaryDokumen,
                     'dokumen_pendukung' => $secondaryDokumen,
                 ],
                 request: $request,
@@ -223,21 +880,25 @@ class AuthController extends Controller
             return $id;
         });
 
-        $dokumenList = self::syncTeknisiDocumentJson($teknisiId, $primaryDokumen, $secondaryDokumen);
+        Cache::forget(self::otpVerifiedCacheKey((string) $validated['otp_verified_token']));
+
+        $dokumenList = self::syncTeknisiDocumentJson($teknisiId, $primaryDokumen, $secondaryDokumen, $fotoKameraDepan);
         $teknisi = self::fetchTeknisiProfile($teknisiId, $secondaryDokumen, $dokumenList);
 
         return response()->json([
             'success' => true,
+            'email_verified' => true,
             'status_verifikasi' => 'menunggu',
-            'message' => 'Registrasi teknisi berhasil, menunggu verifikasi Admin',
+            'siap_menerima_order' => false,
+            'message' => 'Email terverifikasi dan registrasi teknisi berhasil. Akun masih menunggu persetujuan berkas oleh Admin sebelum dapat menerima order.',
             'data' => $teknisi,
         ], 201);
     }
 
     /**
-     * Memindahkan file dokumen_verifikasi & dokumen_pendukung ke storage/app/private/verifikasi.
+     * Memindahkan file foto kamera depan, KTP, dan sertifikat ke storage/app/private/verifikasi.
      *
-     * @return array{primary: ?string, secondary: ?string}
+     * @return array{foto_kamera_depan: ?string, ktp: ?string, sertifikat: ?string, primary: ?string, secondary: ?string}
      */
     public static function storeUploadedTeknisiDocuments(Request $request): array
     {
@@ -246,35 +907,41 @@ class AuthController extends Controller
             mkdir($targetDir, 0755, true);
         }
 
-        $dokumenPath = null;
-        if ($request->hasFile('dokumen_verifikasi')) {
-            $file = $request->file('dokumen_verifikasi');
-            if ($file->isValid()) {
-                $filename = time() . '_1_' . $file->getClientOriginalName();
-                $file->move($targetDir, $filename);
-                $dokumenPath = 'verifikasi/' . $filename;
+        $storePrivateFile = static function (string $field, string $prefix) use ($request, $targetDir): ?string {
+            if (! $request->hasFile($field)) {
+                return null;
             }
-        }
+            $file = $request->file($field);
+            if (! $file || ! $file->isValid()) {
+                return null;
+            }
+            $ext = strtolower((string) ($file->getClientOriginalExtension() ?: $file->guessExtension() ?: 'bin'));
+            $safeExt = preg_replace('/[^a-z0-9]/', '', $ext) ?: 'bin';
+            $filename = time() . '_' . $prefix . '_' . Str::lower(Str::random(10)) . '.' . $safeExt;
+            $file->move($targetDir, $filename);
 
-        $dokumenPendukungPath = null;
-        if ($request->hasFile('dokumen_pendukung')) {
-            $file2 = $request->file('dokumen_pendukung');
-            if ($file2->isValid()) {
-                $filename2 = time() . '_2_' . $file2->getClientOriginalName();
-                $file2->move($targetDir, $filename2);
-                $dokumenPendukungPath = 'verifikasi/' . $filename2;
-            }
-        }
+            return 'verifikasi/' . $filename;
+        };
+
+        $fotoKameraDepanPath = $storePrivateFile('foto_kamera_depan', 'selfie');
+        $ktpPath = $storePrivateFile('dokumen_ktp', 'ktp') ?? $storePrivateFile('dokumen_verifikasi', 'ktp');
+        $sertifikatPath = $storePrivateFile('dokumen_sertifikat', 'sertifikat') ?? $storePrivateFile('dokumen_pendukung', 'sertifikat');
 
         return [
-            'primary' => $dokumenPath ?? $dokumenPendukungPath,
-            'secondary' => ($dokumenPath !== null) ? $dokumenPendukungPath : null,
+            'foto_kamera_depan' => $fotoKameraDepanPath,
+            'ktp' => $ktpPath,
+            'sertifikat' => $sertifikatPath,
+            'primary' => $ktpPath,
+            'secondary' => $sertifikatPath,
         ];
     }
 
-    public static function buildDocumentLogSuffix(?string $primary, ?string $secondary): string
+    public static function buildDocumentLogSuffix(?string $primary, ?string $secondary, ?string $fotoKameraDepan = null): string
     {
         $suffix = '';
+        if ($fotoKameraDepan) {
+            $suffix .= "; foto_kamera_depan={$fotoKameraDepan}";
+        }
         if ($primary) {
             $suffix .= "; dokumen_verifikasi={$primary}";
         }
@@ -290,7 +957,7 @@ class AuthController extends Controller
      *
      * @return array<int, string>
      */
-    public static function syncTeknisiDocumentJson(int $teknisiId, ?string $primary, ?string $secondary): array
+    public static function syncTeknisiDocumentJson(int $teknisiId, ?string $primary, ?string $secondary, ?string $fotoKameraDepan = null): array
     {
         $privateDir = storage_path('app/private');
         if (! file_exists($privateDir)) {
@@ -307,15 +974,19 @@ class AuthController extends Controller
             $existingData = json_decode((string) @file_get_contents($legacyJsonPath), true);
         }
 
-        $resolvedPrimary = $primary ?? (is_array($existingData) ? ($existingData['dokumen_verifikasi'] ?? null) : null);
-        $resolvedSecondary = $secondary ?? (is_array($existingData) ? ($existingData['dokumen_pendukung'] ?? null) : null);
+        $resolvedSelfie = $fotoKameraDepan ?? (is_array($existingData) ? ($existingData['foto_kamera_depan'] ?? null) : null);
+        $resolvedPrimary = $primary ?? (is_array($existingData) ? ($existingData['dokumen_ktp'] ?? $existingData['dokumen_verifikasi'] ?? null) : null);
+        $resolvedSecondary = $secondary ?? (is_array($existingData) ? ($existingData['dokumen_sertifikat'] ?? $existingData['dokumen_pendukung'] ?? null) : null);
         $dokumenList = array_values(array_filter([$resolvedPrimary, $resolvedSecondary]));
 
-        if (! empty($dokumenList)) {
+        if (! empty($dokumenList) || $resolvedSelfie !== null) {
             @file_put_contents(
                 $jsonPath,
                 json_encode([
                     'teknisi_id' => $teknisiId,
+                    'foto_kamera_depan' => $resolvedSelfie,
+                    'dokumen_ktp' => $resolvedPrimary,
+                    'dokumen_sertifikat' => $resolvedSecondary,
                     'dokumen_verifikasi' => $resolvedPrimary,
                     'dokumen_pendukung' => $resolvedSecondary,
                     'dokumen_list' => $dokumenList,
@@ -332,10 +1003,14 @@ class AuthController extends Controller
             ->select(
                 'id',
                 'no_telepon',
+                'email',
                 'nama',
                 'domisili_kota',
                 'kompetensi',
                 'dokumen_verifikasi',
+                'foto_kamera_depan',
+                'dokumen_ktp',
+                'dokumen_sertifikat',
                 'status_verifikasi',
                 'status_ketersediaan',
                 'latitude',
@@ -347,7 +1022,7 @@ class AuthController extends Controller
             ->first();
 
         if ($teknisi) {
-            $teknisi->dokumen_pendukung = $secondaryDokumen;
+            $teknisi->dokumen_pendukung = $secondaryDokumen ?? ($teknisi->dokumen_sertifikat ?? null);
             $teknisi->dokumen_list = $dokumenList;
         }
 
@@ -365,7 +1040,7 @@ class AuthController extends Controller
         $table = $validated['role'] === 'teknisi' ? 'teknisi' : 'pelanggan';
 
         $user = DB::table($table)
-            ->where('no_telepon', $validated['no_telepon'])
+            ->whereIn('no_telepon', self::phoneLookupCandidates((string) $validated['no_telepon']))
             ->first();
 
         if (! $user) {
@@ -455,7 +1130,7 @@ class AuthController extends Controller
         ]);
 
         $user = DB::table('teknisi')
-            ->where('no_telepon', $validated['no_telepon'])
+            ->whereIn('no_telepon', self::phoneLookupCandidates((string) $validated['no_telepon']))
             ->first();
 
         if (! $user) {
@@ -550,17 +1225,21 @@ class AuthController extends Controller
         return response()->json([
             'success' => $httpStatus === 200,
             'code' => 'PENDING_VERIFICATION',
+            'email_verified' => ! empty($user->email),
             'status_verifikasi' => 'menunggu',
+            'siap_menerima_order' => false,
             'teknisi_id' => $user->id,
             'nama' => $user->nama,
             'no_telepon' => $user->no_telepon,
-            'message' => 'Akun Anda masih menunggu verifikasi Admin.',
+            'message' => 'Email Anda sudah terverifikasi, namun akun teknisi masih menunggu persetujuan berkas oleh Admin sebelum dapat menerima order.',
             'data' => [
                 'id' => $user->id,
                 'teknisi_id' => $user->id,
                 'nama' => $user->nama,
                 'no_telepon' => $user->no_telepon,
+                'email_verified' => ! empty($user->email),
                 'status_verifikasi' => 'menunggu',
+                'siap_menerima_order' => false,
                 'status_ketersediaan' => $user->status_ketersediaan ?? 'offline',
             ],
         ], $httpStatus);
@@ -581,7 +1260,9 @@ class AuthController extends Controller
             'user_id' => $user->id,
             'no_telepon' => $user->no_telepon,
             'nama' => $user->nama,
+            'issued_at' => now()->timestamp,
         ], now()->addDays(7));
+        self::trackUserAuthToken($role, (int) $user->id, $token);
 
         if ($writeActivityLog) {
             AuditLogger::record(

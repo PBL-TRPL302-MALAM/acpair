@@ -16,6 +16,14 @@ use Illuminate\Support\Facades\Route;
 Route::get('/layanan', [LayananController::class, 'index']);
 
 Route::prefix('auth')->group(function (): void {
+    Route::post('/otp/send', [AuthController::class, 'sendOtp'])
+        ->middleware('throttle:15,1');
+    Route::post('/otp/verify', [AuthController::class, 'verifyOtp'])
+        ->middleware('throttle:15,1');
+    Route::post('/reset-pin', [AuthController::class, 'resetPin'])
+        ->middleware('throttle:5,1');
+    Route::post('/pin/reset', [AuthController::class, 'resetPin'])
+        ->middleware('throttle:5,1');
     Route::post('/register/pelanggan', [AuthController::class, 'registerPelanggan']);
     Route::post('/register/teknisi', [AuthController::class, 'registerTeknisi']);
     Route::post('/login', [AuthController::class, 'login'])

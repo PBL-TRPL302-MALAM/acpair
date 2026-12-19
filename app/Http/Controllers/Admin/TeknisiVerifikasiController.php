@@ -159,6 +159,9 @@ class TeknisiVerifikasiController extends Controller
                 'domisili_kota',
                 'kompetensi',
                 'dokumen_verifikasi',
+                'foto_kamera_depan',
+                'dokumen_ktp',
+                'dokumen_sertifikat',
                 'status_verifikasi',
                 'status_ketersediaan',
                 'latitude',
@@ -211,6 +214,7 @@ class TeknisiVerifikasiController extends Controller
             ->get();
 
         $dokumenList = $this->resolveTeknisiDokumenList($id, $teknisi->dokumen_verifikasi ?? null, $riwayatLog);
+        $verifikasiBerkas = $this->resolveTeknisiVerifikasiBerkas($teknisi, $dokumenList);
 
         $verifikasiTerakhir = DB::table('activity_log')
             ->where(function ($q) use ($id): void {
@@ -234,6 +238,7 @@ class TeknisiVerifikasiController extends Controller
         return view('admin.teknisi.show', [
             'teknisi' => $teknisi,
             'dokumenList' => $dokumenList,
+            'verifikasiBerkas' => $verifikasiBerkas,
             'pesananSelesai' => $pesananSelesai,
             'pesananAktif' => $pesananAktif,
             'ulasanList' => $ulasanList,
@@ -241,6 +246,51 @@ class TeknisiVerifikasiController extends Controller
             'verifikasiTerakhir' => $verifikasiTerakhir,
             'catatanVerifikasiTerakhir' => $catatanVerifikasiTerakhir,
         ]);
+    }
+
+    /**
+     * Melayani berkas verifikasi spesifik teknisi (foto_kamera_depan, ktp, sertifikat) khusus Admin dari storage/app/private.
+     */
+    public function berkasVerifikasi(Request $request, int $id, string $jenis): BinaryFileResponse
+    {
+        if (! $request->hasSession() || ! $request->session()->has('admin_id')) {
+            abort(403, 'Akses khusus Admin.');
+        }
+
+        $teknisi = DB::table('teknisi')
+            ->select('id', 'nama', 'dokumen_verifikasi', 'foto_kamera_depan', 'dokumen_ktp', 'dokumen_sertifikat')
+            ->where('id', $id)
+            ->first();
+
+        if (! $teknisi) {
+            abort(404, 'Teknisi tidak ditemukan.');
+        }
+
+        $riwayatLog = DB::table('activity_log')
+            ->where(function ($q) use ($id): void {
+                $q->where(function ($sub) use ($id): void {
+                    $sub->where('aktor_tipe', 'teknisi')->where('aktor_id', $id);
+                })->orWhere('keterangan', 'like', "%teknisi#{$id}%");
+            })
+            ->orderByDesc('id')
+            ->limit(8)
+            ->get();
+
+        $dokumenList = $this->resolveTeknisiDokumenList($id, $teknisi->dokumen_verifikasi ?? null, $riwayatLog);
+        $berkas = $this->resolveTeknisiVerifikasiBerkas($teknisi, $dokumenList);
+
+        $rawDocPath = match ($jenis) {
+            'foto_kamera_depan' => $berkas['foto_kamera_depan']['path'],
+            'ktp' => $berkas['ktp']['path'],
+            'sertifikat' => $berkas['sertifikat']['path'],
+            default => null,
+        };
+
+        if (empty($rawDocPath)) {
+            abort(404, 'Berkas verifikasi teknisi belum tersedia.');
+        }
+
+        return $this->servePrivateVerifikasiFile($request, $id, (string) $rawDocPath);
     }
 
     /**
@@ -313,24 +363,63 @@ class TeknisiVerifikasiController extends Controller
             abort(404, 'Dokumen verifikasi teknisi belum tersedia.');
         }
 
-        $relativePath = self::normalizePrivateVerifikasiPath((string) $rawDocPath);
-        if (str_contains($relativePath, '..')) {
+        return $this->servePrivateVerifikasiFile($request, $id, (string) $rawDocPath);
+    }
+
+    /**
+     * Menyajikan file dari storage/app/private secara aman dengan proteksi traversal dan cek eksistensi.
+     */
+    private function servePrivateVerifikasiFile(Request $request, int $id, string $rawDocPath): BinaryFileResponse
+    {
+        $realFilePath = $this->resolveExistingPrivateFilePath($rawDocPath, function (string $reason) use ($request, $id): void {
+            if ($reason === 'invalid_path_traversal') {
+                $msg = 'Path dokumen tidak valid (terdeteksi traversal)';
+                $abortMsg = 'Path dokumen tidak valid.';
+            } else {
+                $msg = 'Akses ditolak karena file dokumen berada di luar storage/app/private';
+                $abortMsg = 'Akses ditolak: File berada di luar storage/app/private.';
+            }
+
             AuditLogger::record(
-                aktorTipe: $request->session()->has('admin_id') ? 'admin' : 'guest',
-                aktorId: $request->session()->has('admin_id') ? (int) $request->session()->get('admin_id') : null,
+                aktorTipe: $request->hasSession() && $request->session()->has('admin_id') ? 'admin' : 'guest',
+                aktorId: $request->hasSession() && $request->session()->has('admin_id') ? (int) $request->session()->get('admin_id') : null,
                 aksi: 'akses_dokumen_ditolak',
                 eventType: AuditLogger::EVENT_UNAUTHORIZED_ACTION,
                 objectType: 'teknisi',
                 objectId: $id,
                 result: AuditLogger::RESULT_DENIED,
                 statusCode: 403,
-                keterangan: "objek=teknisi#{$id}; hasil=ditolak; ket=Path dokumen tidak valid (terdeteksi traversal)",
-                details: [
-                    'reason' => 'invalid_path_traversal',
-                ],
+                keterangan: "objek=teknisi#{$id}; hasil=ditolak; ket={$msg}",
+                details: ['reason' => $reason],
                 request: $request
             );
-            abort(403, 'Path dokumen tidak valid.');
+            abort(403, $abortMsg);
+        });
+
+        if ($realFilePath === null) {
+            abort(404, 'File dokumen verifikasi tidak ditemukan di storage/app/private.');
+        }
+
+        if ($request->boolean('download')) {
+            return response()->download($realFilePath, basename($realFilePath));
+        }
+
+        return response()->file($realFilePath);
+    }
+
+    /**
+     * Mencari path absolut file di storage/app/private dan memvalidasi keamanannya.
+     * Mengembalikan null jika file tidak ditemukan (tanpa melempar exception 500).
+     */
+    private function resolveExistingPrivateFilePath(string $rawDocPath, ?callable $onSecurityViolation = null): ?string
+    {
+        $relativePath = self::normalizePrivateVerifikasiPath($rawDocPath);
+        if (str_contains($relativePath, '..')) {
+            if ($onSecurityViolation !== null) {
+                $onSecurityViolation('invalid_path_traversal');
+            }
+
+            return null;
         }
 
         $privateBaseDir = storage_path('app/private');
@@ -365,36 +454,113 @@ class TeknisiVerifikasiController extends Controller
         $realFilePath = realpath($candidatePath);
 
         if ($privateRoot === false || $realFilePath === false || ! is_file($realFilePath)) {
-            abort(404, 'File dokumen verifikasi tidak ditemukan di storage/app/private.');
+            return null;
         }
 
         $normalizedRoot = rtrim(str_replace('\\', '/', $privateRoot), '/') . '/';
         $normalizedFile = str_replace('\\', '/', $realFilePath);
 
         if (! str_starts_with($normalizedFile, $normalizedRoot)) {
-            AuditLogger::record(
-                aktorTipe: $request->session()->has('admin_id') ? 'admin' : 'guest',
-                aktorId: $request->session()->has('admin_id') ? (int) $request->session()->get('admin_id') : null,
-                aksi: 'akses_dokumen_ditolak',
-                eventType: AuditLogger::EVENT_UNAUTHORIZED_ACTION,
-                objectType: 'teknisi',
-                objectId: $id,
-                result: AuditLogger::RESULT_DENIED,
-                statusCode: 403,
-                keterangan: "objek=teknisi#{$id}; hasil=ditolak; ket=Akses ditolak karena file dokumen berada di luar storage/app/private",
-                details: [
-                    'reason' => 'outside_private_storage',
-                ],
-                request: $request
-            );
-            abort(403, 'Akses ditolak: File berada di luar storage/app/private.');
+            if ($onSecurityViolation !== null) {
+                $onSecurityViolation('outside_private_storage');
+            }
+
+            return null;
         }
 
-        if ($request->boolean('download')) {
-            return response()->download($realFilePath, basename($realFilePath));
+        return $realFilePath;
+    }
+
+    /**
+     * Menyusun metadata 3 berkas verifikasi teknisi (foto kamera depan, KTP, sertifikat) dengan fallback data lama.
+     *
+     * @param  array<int, string>  $dokumenList
+     * @return array{
+     *     foto_kamera_depan: array{path: ?string, exists: bool, is_pdf: bool},
+     *     ktp: array{path: ?string, exists: bool, is_pdf: bool},
+     *     sertifikat: array{path: ?string, exists: bool, is_pdf: bool}
+     * }
+     */
+    private function resolveTeknisiVerifikasiBerkas(object $teknisi, array $dokumenList): array
+    {
+        $jsonData = $this->readTeknisiJsonData((int) $teknisi->id);
+
+        $fotoKameraDepanPath = $this->firstNonEmptyString([
+            $teknisi->foto_kamera_depan ?? null,
+            $jsonData['foto_kamera_depan'] ?? null,
+        ]);
+
+        $ktpPath = $this->firstNonEmptyString([
+            $teknisi->dokumen_ktp ?? null,
+            $teknisi->dokumen_verifikasi ?? null,
+            $jsonData['dokumen_ktp'] ?? null,
+            $jsonData['dokumen_verifikasi'] ?? null,
+            $dokumenList[0] ?? null,
+        ]);
+
+        $sertifikatPath = $this->firstNonEmptyString([
+            $teknisi->dokumen_sertifikat ?? null,
+            $jsonData['dokumen_sertifikat'] ?? null,
+            $jsonData['dokumen_pendukung'] ?? null,
+            $dokumenList[1] ?? null,
+        ]);
+
+        $buildMeta = function (?string $path): array {
+            if ($path === null) {
+                return ['path' => null, 'exists' => false, 'is_pdf' => false];
+            }
+
+            $realPath = $this->resolveExistingPrivateFilePath($path);
+            $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+
+            return [
+                'path' => $path,
+                'exists' => $realPath !== null,
+                'is_pdf' => $ext === 'pdf',
+            ];
+        };
+
+        return [
+            'foto_kamera_depan' => $buildMeta($fotoKameraDepanPath),
+            'ktp' => $buildMeta($ktpPath),
+            'sertifikat' => $buildMeta($sertifikatPath),
+        ];
+    }
+
+    /**
+     * @param  array<int, mixed>  $candidates
+     */
+    private function firstNonEmptyString(array $candidates): ?string
+    {
+        foreach ($candidates as $candidate) {
+            if (is_string($candidate) && trim($candidate) !== '') {
+                return trim($candidate);
+            }
         }
 
-        return response()->file($realFilePath);
+        return null;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function readTeknisiJsonData(int $id): array
+    {
+        $jsonCandidates = [
+            storage_path("app/private/dokumen_teknisi_{$id}.json"),
+            storage_path("app/dokumen_teknisi_{$id}.json"),
+        ];
+
+        foreach ($jsonCandidates as $jsonDocFile) {
+            if (is_file($jsonDocFile)) {
+                $decoded = @json_decode((string) @file_get_contents($jsonDocFile), true);
+                if (is_array($decoded)) {
+                    return $decoded;
+                }
+            }
+        }
+
+        return [];
     }
 
     /**

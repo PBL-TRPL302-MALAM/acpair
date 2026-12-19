@@ -399,35 +399,80 @@
         <!-- Kolom Kanan (7/12): Pemeriksaan Dokumen & Riwayat Aktivitas -->
         <div class="lg:col-span-7 space-y-6">
             <!-- Kartu Dokumen Verifikasi -->
+            @php
+                $berkasMap = $verifikasiBerkas ?? [
+                    'foto_kamera_depan' => [
+                        'path' => $teknisi->foto_kamera_depan ?? null,
+                        'exists' => ! empty($teknisi->foto_kamera_depan),
+                        'is_pdf' => false,
+                    ],
+                    'ktp' => [
+                        'path' => $teknisi->dokumen_ktp ?? ($teknisi->dokumen_verifikasi ?? ($daftarDokumen[0] ?? null)),
+                        'exists' => ! empty($teknisi->dokumen_ktp ?? ($teknisi->dokumen_verifikasi ?? ($daftarDokumen[0] ?? null))),
+                        'is_pdf' => false,
+                    ],
+                    'sertifikat' => [
+                        'path' => $teknisi->dokumen_sertifikat ?? ($daftarDokumen[1] ?? null),
+                        'exists' => ! empty($teknisi->dokumen_sertifikat ?? ($daftarDokumen[1] ?? null)),
+                        'is_pdf' => str_ends_with(strtolower((string) ($teknisi->dokumen_sertifikat ?? ($daftarDokumen[1] ?? ''))), '.pdf'),
+                    ],
+                ];
+
+                $alreadyApproved = $teknisi->status_verifikasi === 'disetujui';
+                $jumlahDokumenTersedia = collect($berkasMap)->filter(fn ($item) => ! empty($item['path']))->count();
+
+                $berkasCards = [
+                    [
+                        'key' => 'foto_kamera_depan',
+                        'nomor' => 1,
+                        'judul' => 'Foto Kamera Depan (Swafoto Verifikasi)',
+                        'badge' => 'Wajib (Pendaftaran Baru)',
+                        'label_cek' => 'Wajah teknisi terlihat jelas dan sesuai dengan foto KTP',
+                        'empty_title' => 'Belum ada foto kamera depan',
+                        'empty_note' => 'Data teknisi lama belum memiliki foto kamera depan. Kolom ini bersifat opsional untuk data lama dan wajib untuk pendaftaran baru.',
+                    ],
+                    [
+                        'key' => 'ktp',
+                        'nomor' => 2,
+                        'judul' => 'Foto Identitas Utama (KTP)',
+                        'badge' => 'Wajib',
+                        'label_cek' => 'Nama dan foto pada KTP terbaca jelas',
+                        'empty_title' => 'Belum ada foto KTP',
+                        'empty_note' => 'Teknisi ini belum melampirkan foto KTP di sistem.',
+                    ],
+                    [
+                        'key' => 'sertifikat',
+                        'nomor' => 3,
+                        'judul' => 'Sertifikat Keahlian / Pendukung',
+                        'badge' => 'Opsional',
+                        'label_cek' => 'Dokumen sertifikat sesuai dengan keahlian teknisi',
+                        'empty_title' => 'Tidak ada sertifikat dilampirkan',
+                        'empty_note' => 'Teknisi tidak melampirkan sertifikat keahlian (bersifat opsional).',
+                    ],
+                ];
+            @endphp
             <section class="ac-card p-5 sm:p-6">
                 <div class="flex flex-wrap items-start justify-between gap-3 mb-5">
                     <div>
-                        <h2 class="text-[15px] font-bold text-[#2B2D42]">Dokumen Identitas &amp; Sertifikat</h2>
+                        <h2 class="text-[15px] font-bold text-[#2B2D42]">Dokumen Verifikasi Teknisi</h2>
                         <p class="text-xs text-[#6E7385] mt-0.5">
-                            Klik foto dokumen untuk memperbesar dan memastikan data terbaca dengan jelas.
+                            Periksa foto kamera depan, KTP, dan sertifikat (jika ada) dari penyimpanan privat.
                         </p>
                     </div>
                     <x-admin.status-badge tone="mist" :dot="false">
-                        {{ count($daftarDokumen) }} Dokumen
+                        {{ $jumlahDokumenTersedia }} / 3 Berkas
                     </x-admin.status-badge>
                 </div>
 
-                @forelse ($daftarDokumen as $index => $docPath)
+                @foreach ($berkasCards as $card)
                     @php
-                        $nomor = $index + 1;
-                        $judulDokumen = $index === 0
-                            ? 'Foto Identitas Utama (KTP)'
-                            : ($index === 1 ? 'Dokumen Pendukung / Sertifikat' : 'Dokumen Lampiran #' . $nomor);
-                        $labelCek = $index === 0
-                            ? 'Nama dan foto pada KTP terbaca jelas'
-                            : 'Dokumen pendukung sesuai dengan keahlian teknisi';
-                        $alreadyApproved = $teknisi->status_verifikasi === 'disetujui';
-                        $docUrl = $index === 0
-                            ? route('admin.teknisi.dokumen', ['id' => $teknisi->id])
-                            : route('admin.teknisi.dokumen', ['id' => $teknisi->id, 'index' => $index]);
-                        $docDownloadUrl = $index === 0
-                            ? route('admin.teknisi.dokumen', ['id' => $teknisi->id, 'download' => 1])
-                            : route('admin.teknisi.dokumen', ['id' => $teknisi->id, 'index' => $index, 'download' => 1]);
+                        $meta = $berkasMap[$card['key']] ?? ['path' => null, 'exists' => false, 'is_pdf' => false];
+                        $docPath = $meta['path'];
+                        $docExists = (bool) ($meta['exists'] ?? false);
+                        $isPdf = (bool) ($meta['is_pdf'] ?? false);
+                        $nomor = $card['nomor'];
+                        $docUrl = route('admin.teknisi.verifikasi-berkas', ['id' => $teknisi->id, 'jenis' => $card['key']]);
+                        $docDownloadUrl = route('admin.teknisi.verifikasi-berkas', ['id' => $teknisi->id, 'jenis' => $card['key'], 'download' => 1]);
                     @endphp
                     <div class="rounded-2xl border border-[#EAE7E1] bg-white p-4 mb-4 last:mb-0">
                         <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
@@ -436,88 +481,123 @@
                                     {{ $nomor }}
                                 </span>
                                 <div class="min-w-0">
-                                    <div class="text-[13px] font-bold text-[#2B2D42] truncate">{{ $judulDokumen }}</div>
-                                    <div class="text-[11px] text-[#6E7385] truncate font-mono-data">{{ basename($docPath) }}</div>
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <span class="text-[13px] font-bold text-[#2B2D42] truncate">{{ $card['judul'] }}</span>
+                                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#F8F7F4] border border-[#EAE7E1] text-[#6E7385]">
+                                            {{ $card['badge'] }}
+                                        </span>
+                                    </div>
+                                    <div class="text-[11px] text-[#6E7385] truncate font-mono-data">
+                                        {{ $docPath ? basename($docPath) : 'Belum tersedia' }}
+                                    </div>
                                 </div>
                             </div>
 
-                            <div class="flex items-center gap-2 shrink-0">
-                                <button
-                                    type="button"
+                            @if ($docPath && $docExists)
+                                <div class="flex items-center gap-2 shrink-0">
+                                    @if (! $isPdf)
+                                        <button
+                                            type="button"
+                                            data-lightbox-src="{{ $docUrl }}"
+                                            data-lightbox-caption="{{ $card['judul'] }} — {{ $teknisi->nama }}"
+                                            class="ac-btn-mist min-h-[34px] px-3 text-xs"
+                                        >
+                                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                                                <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607zM10.5 7.5v6m3-3h-6"/>
+                                            </svg>
+                                            <span>Perbesar</span>
+                                        </button>
+                                    @endif
+                                    <a
+                                        href="{{ $docUrl }}"
+                                        target="_blank"
+                                        rel="noopener"
+                                        class="ac-btn-mist min-h-[34px] px-3 text-xs"
+                                    >
+                                        <span>{{ $isPdf ? 'Buka PDF' : 'Lihat Full' }}</span>
+                                    </a>
+                                    <a
+                                        href="{{ $docDownloadUrl }}"
+                                        download="{{ basename($docPath) }}"
+                                        class="ac-btn-secondary min-h-[34px] px-3 text-xs"
+                                    >
+                                        Download
+                                    </a>
+                                </div>
+                            @endif
+                        </div>
+
+                        @if (! $docPath)
+                            <div class="rounded-xl bg-[#F8F7F4] border border-dashed border-[#DDD8CE] p-4 text-xs text-[#6E7385]">
+                                <div class="font-bold text-[#2B2D42] mb-0.5">{{ $card['empty_title'] }}</div>
+                                <p class="leading-relaxed">{{ $card['empty_note'] }}</p>
+                            </div>
+                        @elseif (! $docExists)
+                            <div class="rounded-xl bg-[#FEF2F2] border border-[#FECACA] p-4 text-xs text-[#991B1B]">
+                                <div class="font-bold mb-0.5">File berkas tidak ditemukan di storage privat</div>
+                                <p class="font-mono-data text-[11px] break-all">{{ $docPath }}</p>
+                            </div>
+                        @elseif ($isPdf)
+                            <div class="rounded-xl bg-[#F8F7F4] border border-[#EAE7E1] p-5 flex flex-col sm:flex-row items-center justify-between gap-3">
+                                <div class="flex items-center gap-3 min-w-0">
+                                    <div class="w-10 h-10 rounded-xl bg-white border border-[#EAE7E1] flex items-center justify-center text-[#0369A1] shrink-0">
+                                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                                            <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z"/>
+                                        </svg>
+                                    </div>
+                                    <div class="min-w-0">
+                                        <div class="text-xs font-bold text-[#2B2D42] truncate">Dokumen PDF Sertifikat</div>
+                                        <div class="text-[11px] text-[#6E7385] font-mono-data truncate">{{ basename($docPath) }}</div>
+                                    </div>
+                                </div>
+                                <a href="{{ $docUrl }}" target="_blank" rel="noopener" class="ac-btn-mist min-h-[34px] px-3 text-xs shrink-0">
+                                    Lihat Dokumen PDF
+                                </a>
+                            </div>
+                        @else
+                            <div class="relative rounded-xl overflow-hidden bg-[#F8F7F4] border border-[#EAE7E1] min-h-[13rem] flex items-center justify-center p-3">
+                                <img
+                                    src="{{ $docUrl }}"
+                                    alt="{{ $card['judul'] }} — {{ $teknisi->nama }}"
                                     data-lightbox-src="{{ $docUrl }}"
-                                    data-lightbox-caption="{{ $judulDokumen }} — {{ $teknisi->nama }}"
-                                    class="ac-btn-mist min-h-[34px] px-3 text-xs"
+                                    data-lightbox-caption="{{ $card['judul'] }} — {{ $teknisi->nama }}"
+                                    class="w-auto max-w-full max-h-72 object-contain rounded-lg cursor-zoom-in transition hover:opacity-95"
+                                    onerror="this.style.display='none'; this.nextElementSibling.classList.remove('hidden'); this.nextElementSibling.classList.add('flex');"
                                 >
-                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
-                                        <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607zM10.5 7.5v6m3-3h-6"/>
-                                    </svg>
-                                    <span>Perbesar</span>
-                                </button>
-                                <a
-                                    href="{{ $docUrl }}"
-                                    target="_blank"
-                                    rel="noopener"
-                                    class="ac-btn-mist min-h-[34px] px-3 text-xs"
-                                >
-                                    <span>Lihat Full</span>
-                                </a>
-                                <a
-                                    href="{{ $docDownloadUrl }}"
-                                    download="{{ basename($docPath) }}"
-                                    class="ac-btn-secondary min-h-[34px] px-3 text-xs"
-                                >
-                                    Download
-                                </a>
-                            </div>
-                        </div>
-
-                        <!-- Bingkai Foto Dokumen (Klik untuk Perbesar) -->
-                        <div class="relative rounded-xl overflow-hidden bg-[#F8F7F4] border border-[#EAE7E1] min-h-[13rem] flex items-center justify-center p-3">
-                            <img
-                                src="{{ $docUrl }}"
-                                alt="{{ $judulDokumen }} — {{ $teknisi->nama }}"
-                                data-lightbox-src="{{ $docUrl }}"
-                                data-lightbox-caption="{{ $judulDokumen }} — {{ $teknisi->nama }}"
-                                class="w-auto max-w-full max-h-72 object-contain rounded-lg cursor-zoom-in transition hover:opacity-95"
-                                onerror="this.style.display='none'; this.nextElementSibling.classList.remove('hidden'); this.nextElementSibling.classList.add('flex');"
-                            >
-                            <div class="hidden flex-col items-center justify-center text-center p-6">
-                                <div class="w-11 h-11 rounded-xl bg-white border border-[#EAE7E1] flex items-center justify-center text-[#6E7385] mb-2">
-                                    <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
-                                        <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909M3.75 21h16.5a1.5 1.5 0 001.5-1.5V6a1.5 1.5 0 00-1.5-1.5H3.75A1.5 1.5 0 002.25 6v13.5A1.5 1.5 0 003.75 21z"/>
-                                    </svg>
+                                <div class="hidden flex-col items-center justify-center text-center p-6">
+                                    <div class="w-11 h-11 rounded-xl bg-white border border-[#EAE7E1] flex items-center justify-center text-[#6E7385] mb-2">
+                                        <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
+                                            <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909M3.75 21h16.5a1.5 1.5 0 001.5-1.5V6a1.5 1.5 0 00-1.5-1.5H3.75A1.5 1.5 0 002.25 6v13.5A1.5 1.5 0 003.75 21z"/>
+                                        </svg>
+                                    </div>
+                                    <p class="text-xs font-bold text-[#2B2D42]">Gambar dokumen tidak dapat ditampilkan</p>
+                                    <p class="text-[11px] text-[#6E7385] mt-1 font-mono-data break-all">{{ $docPath }}</p>
                                 </div>
-                                <p class="text-xs font-bold text-[#2B2D42]">Gambar dokumen tidak dapat ditampilkan</p>
-                                <p class="text-[11px] text-[#6E7385] mt-1 font-mono-data break-all">{{ $docPath }}</p>
                             </div>
-                        </div>
+                        @endif
 
-                        <!-- Checklist Pemeriksaan Interaktif -->
-                        <div class="flex flex-wrap items-center justify-between gap-2 mt-3 pt-3 border-t border-[#EAE7E1]">
-                            <label class="inline-flex items-center gap-2.5 text-xs font-semibold text-[#2B2D42] cursor-pointer select-none">
-                                <input
-                                    type="checkbox"
-                                    @checked($alreadyApproved)
-                                    onchange="updateDocCheckBadge(this, 'docCheckBadge{{ $nomor }}')"
-                                    class="w-4 h-4 rounded border-[#DDD8CE] text-[#0369A1] focus:ring-[#38BDF8] cursor-pointer"
+                        @if ($docPath && $docExists)
+                            <div class="flex flex-wrap items-center justify-between gap-2 mt-3 pt-3 border-t border-[#EAE7E1]">
+                                <label class="inline-flex items-center gap-2.5 text-xs font-semibold text-[#2B2D42] cursor-pointer select-none">
+                                    <input
+                                        type="checkbox"
+                                        @checked($alreadyApproved)
+                                        onchange="updateDocCheckBadge(this, 'docCheckBadge{{ $nomor }}')"
+                                        class="w-4 h-4 rounded border-[#DDD8CE] text-[#0369A1] focus:ring-[#38BDF8] cursor-pointer"
+                                    >
+                                    <span>{{ $card['label_cek'] }}</span>
+                                </label>
+
+                                <span
+                                    id="docCheckBadge{{ $nomor }}"
+                                    class="inline-flex items-center pl-2 border-l-2 text-xs font-bold {{ $alreadyApproved ? 'border-[#059669] text-[#065F46]' : 'border-[#DDD8CE] text-[#6E7385]' }}"
                                 >
-                                <span>{{ $labelCek }}</span>
-                            </label>
-
-                            <span
-                                id="docCheckBadge{{ $nomor }}"
-                                class="inline-flex items-center pl-2 border-l-2 text-xs font-bold {{ $alreadyApproved ? 'border-[#059669] text-[#065F46]' : 'border-[#DDD8CE] text-[#6E7385]' }}"
-                            >
-                                {{ $alreadyApproved ? 'Sudah dicek' : 'Belum dicek' }}
-                            </span>
-                        </div>
+                                    {{ $alreadyApproved ? 'Sudah dicek' : 'Belum dicek' }}
+                                </span>
+                            </div>
+                        @endif
                     </div>
-                @empty
-                    <x-admin.empty-state
-                        title="Belum ada dokumen diunggah"
-                        description="Teknisi ini belum melampirkan foto KTP atau sertifikat di sistem."
-                    />
-                @endforelse
+                @endforeach
             </section>
 
             <!-- Kartu Riwayat Aktivitas Teknisi -->

@@ -27,6 +27,13 @@ class ApiTokenAuthMiddleware
         $role = (string) $tokenData['role'];
         $userId = (int) $tokenData['user_id'];
 
+        $pinResetAt = Cache::get("auth_pin_reset_at_{$role}_{$userId}");
+        if ($pinResetAt !== null && (int) ($tokenData['issued_at'] ?? 0) <= (int) $pinResetAt) {
+            Cache::forget("auth_token_{$token}");
+
+            return $this->unauthorized($request, 'Sesi token tidak lagi valid setelah reset PIN. Silakan login ulang.', 'INVALID_TOKEN');
+        }
+
         if ($requiredRole !== null && $role !== $requiredRole) {
             AuditLogger::record(
                 aktorTipe: $role,
