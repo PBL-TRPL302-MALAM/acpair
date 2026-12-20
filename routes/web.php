@@ -36,6 +36,12 @@ Route::prefix('admin')->name('admin.')->group(function (): void {
         Route::get('/dashboard', [AdminPortalController::class, 'dashboard'])
             ->name('dashboard');
 
+        // Profil & Keamanan Admin
+        Route::get('/profil', [AdminAuthController::class, 'showProfile'])
+            ->name('profile');
+        Route::put('/profil/password', [AdminAuthController::class, 'updatePassword'])
+            ->name('profile.password');
+
         // Manajemen Teknisi & Detail Verifikasi
         Route::get('/teknisi', [TeknisiVerifikasiController::class, 'index'])
             ->name('teknisi.index');

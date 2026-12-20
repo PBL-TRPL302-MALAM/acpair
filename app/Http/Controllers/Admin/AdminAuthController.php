@@ -123,4 +123,105 @@ class AdminAuthController extends Controller
             ->route('admin.login')
             ->with('success', 'Anda telah keluar dari portal AcPair Admin.');
     }
+
+    public function showProfile(Request $request): View|RedirectResponse
+    {
+        $adminId = $request->session()->get('admin_id');
+        $admin = DB::table('admin')
+            ->select('id', 'username', 'nama')
+            ->where('id', $adminId)
+            ->first();
+
+        if (! $admin) {
+            $request->session()->forget(['admin_id', 'admin_nama', 'admin_username']);
+
+            return redirect()
+                ->route('admin.login')
+                ->with('error', 'Sesi Admin tidak valid. Silakan masuk kembali.');
+        }
+
+        return view('admin.profile', [
+            'admin' => $admin,
+        ]);
+    }
+
+    public function updatePassword(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'current_password' => ['required', 'string'],
+            'password' => ['required', 'string', 'min:8', 'confirmed', 'different:current_password'],
+        ], [
+            'current_password.required' => 'Password saat ini wajib diisi.',
+            'password.required' => 'Password baru wajib diisi.',
+            'password.min' => 'Password baru minimal harus terdiri dari 8 karakter.',
+            'password.confirmed' => 'Konfirmasi password baru tidak sesuai.',
+            'password.different' => 'Password baru harus berbeda dari password saat ini.',
+        ]);
+
+        $adminId = $request->session()->get('admin_id');
+        $admin = DB::table('admin')
+            ->select('id', 'username', 'password_hash', 'nama')
+            ->where('id', $adminId)
+            ->first();
+
+        if (! $admin) {
+            $request->session()->forget(['admin_id', 'admin_nama', 'admin_username']);
+
+            return redirect()
+                ->route('admin.login')
+                ->with('error', 'Sesi Admin tidak valid. Silakan masuk kembali.');
+        }
+
+        if (! Hash::check($validated['current_password'], $admin->password_hash)) {
+            AuditLogger::record(
+                aktorTipe: 'admin',
+                aktorId: (int) $admin->id,
+                aksi: 'ganti_password_admin_gagal',
+                eventType: AuditLogger::EVENT_UNAUTHORIZED_ACTION,
+                objectType: 'admin',
+                objectId: (int) $admin->id,
+                result: AuditLogger::RESULT_FAILED,
+                statusCode: 422,
+                keterangan: "objek=admin#{$admin->id}; hasil=gagal; ket=Gagal ganti password admin karena password saat ini tidak sesuai",
+                details: [
+                    'username' => $admin->username,
+                    'reason' => 'invalid_current_password',
+                ],
+                request: $request
+            );
+
+            return back()->withErrors([
+                'current_password' => 'Password saat ini yang Anda masukkan tidak sesuai.',
+            ]);
+        }
+
+        DB::table('admin')
+            ->where('id', $admin->id)
+            ->update([
+                'password_hash' => Hash::make($validated['password']),
+            ]);
+
+        $request->session()->regenerate();
+
+        AuditLogger::record(
+            aktorTipe: 'admin',
+            aktorId: (int) $admin->id,
+            aksi: 'ganti_password_admin',
+            eventType: AuditLogger::EVENT_DATA_UPDATE,
+            objectType: 'admin',
+            objectId: (int) $admin->id,
+            result: AuditLogger::RESULT_SUCCESS,
+            statusCode: 200,
+            keterangan: "objek=admin#{$admin->id}; hasil=berhasil; ket=Admin {$admin->nama} ({$admin->username}) berhasil mengganti password",
+            details: [
+                'username' => $admin->username,
+                'nama' => $admin->nama,
+            ],
+            request: $request
+        );
+
+        return redirect()
+            ->route('admin.profile')
+            ->with('success', 'Password Admin berhasil diperbarui.');
+    }
 }
