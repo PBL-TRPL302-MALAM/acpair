@@ -3,15 +3,13 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Mail\RegistrationOtpMail;
+use App\Services\OtpMailService;
 use App\Support\AuditLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
@@ -140,6 +138,28 @@ class AuthController extends Controller
         $expiresAt = $nowTs + self::OTP_TTL_SECONDS;
         $cooldownUntil = $nowTs + self::OTP_COOLDOWN_SECONDS;
 
+        $mailResult = OtpMailService::sendOtp(
+            email: $email,
+            otpCode: $otpCode,
+            ttlMinutes: (int) (self::OTP_TTL_SECONDS / 60),
+            role: $role,
+            purpose: $purpose,
+        );
+
+        if (! ($mailResult['ok'] ?? false)) {
+            $errorPayload = [
+                'success' => false,
+                'code' => $mailResult['code'] ?? 'OTP_MAIL_DELIVERY_FAILED',
+                'message' => $mailResult['message'] ?? 'Gagal mengirim kode OTP ke email.',
+            ];
+
+            if (app()->environment('local') && ! empty($mailResult['debug'])) {
+                $errorPayload['debug'] = $mailResult['debug'];
+            }
+
+            return response()->json($errorPayload, (int) ($mailResult['status'] ?? 502));
+        }
+
         Cache::put($cacheKey, [
             'email' => $email,
             'role' => $role,
@@ -152,13 +172,6 @@ class AuthController extends Controller
             'expires_at' => $expiresAt,
             'cooldown_until' => $cooldownUntil,
         ], now()->addSeconds(self::OTP_TTL_SECONDS));
-
-        self::sendOtpMailWithFallback($email, new RegistrationOtpMail(
-            otpCode: $otpCode,
-            ttlMinutes: (int) (self::OTP_TTL_SECONDS / 60),
-            role: $role,
-            purpose: $purpose
-        ));
 
         return response()->json([
             'success' => true,
@@ -448,26 +461,6 @@ class AuthController extends Controller
     private static function otpLockCacheKey(string $purpose, string $role, string $email): string
     {
         return 'otp_lock_' . hash('sha256', $purpose . '|' . $role . '|' . strtolower(trim($email)));
-    }
-
-    private static function sendOtpMailWithFallback(string $email, RegistrationOtpMail $mailable): void
-    {
-        try {
-            Mail::to($email)->send($mailable);
-        } catch (\Throwable $e) {
-            $defaultMailer = (string) config('mail.default', 'log');
-            Log::warning('Pengiriman email OTP gagal pada mailer utama, fallback ke log mailer.', [
-                'mailer' => $defaultMailer,
-                'email' => $email,
-                'error' => $e->getMessage(),
-            ]);
-
-            if ($defaultMailer !== 'log') {
-                Mail::mailer('log')->to($email)->send($mailable);
-            } else {
-                throw $e;
-            }
-        }
     }
 
     public static function normalizePhoneNumber(string $rawPhone): string

@@ -35,4 +35,11 @@ return [
         ],
     ],
 
+    'otp_mail' => [
+        'provider' => env('OTP_MAIL_PROVIDER', 'brevo'),
+        'api_key' => env('OTP_MAIL_API_KEY'),
+        'from_address' => env('MAIL_FROM_ADDRESS'),
+        'from_name' => env('MAIL_FROM_NAME', 'AcPair'),
+    ],
+
 ];
