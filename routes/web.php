@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Admin\AdminAuthController;
 use App\Http\Controllers\Admin\AdminPortalController;
+use App\Http\Controllers\Admin\QrisSettingController;
 use App\Http\Controllers\Admin\TeknisiVerifikasiController;
 use App\Http\Controllers\Api\PelangganController;
 use App\Http\Controllers\LandingController;
@@ -86,5 +87,13 @@ Route::prefix('admin')->name('admin.')->group(function (): void {
             ->name('transaksi.bukti');
         Route::get('/laporan', [AdminPortalController::class, 'laporan'])
             ->name('laporan.index');
+
+        // Pengaturan QRIS Dinamis
+        Route::get('/pengaturan-qris', [QrisSettingController::class, 'index'])
+            ->name('qris.index');
+        Route::post('/pengaturan-qris', [QrisSettingController::class, 'update'])
+            ->name('qris.update');
+        Route::delete('/pengaturan-qris', [QrisSettingController::class, 'destroy'])
+            ->name('qris.destroy');
     });
 });

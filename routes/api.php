@@ -6,14 +6,16 @@ use App\Http\Controllers\Api\LayananController;
 use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\PelangganController;
+use App\Http\Controllers\Api\SettingController;
 use App\Http\Controllers\Api\TeknisiController;
 use App\Http\Controllers\Api\TemuanController;
 use App\Http\Controllers\Api\UnitAcController;
 use App\Http\Middleware\ApiTokenAuthMiddleware;
 use Illuminate\Support\Facades\Route;
 
-// Endpoint Publik (katalog & autentikasi)
+// Endpoint Publik (katalog, pengaturan publik & autentikasi)
 Route::get('/layanan', [LayananController::class, 'index']);
+Route::get('/settings/qris', [SettingController::class, 'qris']);
 
 Route::prefix('auth')->group(function (): void {
     Route::post('/otp/send', [AuthController::class, 'sendOtp'])
