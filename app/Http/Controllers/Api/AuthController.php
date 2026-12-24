@@ -1285,6 +1285,56 @@ class AuthController extends Controller
         ]);
     }
 
+    public function logout(Request $request): JsonResponse
+    {
+        $token = $request->bearerToken();
+        $role = $request->attributes->get('auth_role');
+        $userId = $request->attributes->get('auth_user_id');
+
+        if ($token) {
+            Cache::forget("auth_token_{$token}");
+
+            if (is_string($role) && $role !== '' && $userId !== null) {
+                $indexKey = "user_auth_tokens_{$role}_{$userId}";
+                $tokens = Cache::get($indexKey, []);
+                if (is_array($tokens)) {
+                    $remaining = array_values(array_filter(
+                        $tokens,
+                        static fn ($t) => is_string($t) && $t !== '' && $t !== $token
+                    ));
+                    if ($remaining === []) {
+                        Cache::forget($indexKey);
+                    } else {
+                        Cache::put($indexKey, $remaining, now()->addDays(7));
+                    }
+                }
+            }
+        }
+
+        if (is_string($role) && $role !== '' && $userId !== null) {
+            AuditLogger::record(
+                aktorTipe: $role,
+                aktorId: (int) $userId,
+                aksi: 'logout',
+                eventType: AuditLogger::EVENT_LOGOUT,
+                objectType: $role,
+                objectId: (int) $userId,
+                result: AuditLogger::RESULT_SUCCESS,
+                statusCode: 200,
+                keterangan: "objek={$role}#{$userId}; hasil=berhasil; ket=Logout berhasil melalui REST API",
+                details: [
+                    'role' => $role,
+                ],
+                request: $request
+            );
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Logged out',
+        ], 200);
+    }
+
     private function getLatestRejectionReason(int $teknisiId): ?string
     {
         $log = DB::table('activity_log')

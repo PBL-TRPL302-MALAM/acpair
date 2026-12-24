@@ -30,6 +30,8 @@ Route::prefix('auth')->group(function (): void {
     Route::post('/register/teknisi', [AuthController::class, 'registerTeknisi']);
     Route::post('/login', [AuthController::class, 'login'])
         ->middleware('throttle:5,1');
+    Route::post('/logout', [AuthController::class, 'logout'])
+        ->middleware(ApiTokenAuthMiddleware::class);
     Route::post('/teknisi/status', [AuthController::class, 'checkTeknisiStatus'])
         ->middleware('throttle:10,1');
 });
