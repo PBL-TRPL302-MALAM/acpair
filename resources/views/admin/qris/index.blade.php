@@ -212,7 +212,7 @@
                             @csrf
 
                             <div>
-                                <label for="qris_merchant_name" class="block text-[13px] font-bold text-[#2B2D42] mb-1.5">
+                                <label for="qris_merchant_name" class="block text-[13px] font-semibold text-[#2B2D42] mb-1.5">
                                     Nama Merchant QRIS <span class="font-normal text-[#6E7385]">(Opsional)</span>
                                 </label>
                                 <input
@@ -222,12 +222,12 @@
                                     value="{{ old('qris_merchant_name', $merchantName) }}"
                                     maxlength="100"
                                     placeholder="Contoh: AcPair Official Service"
-                                    class="ac-input"
+                                    class="ac-input px-3.5"
                                 >
                             </div>
 
                             <div>
-                                <label for="qris_image" class="block text-[13px] font-bold text-[#2B2D42] mb-1.5">
+                                <label for="qris_image" class="block text-[13px] font-semibold text-[#2B2D42] mb-1.5">
                                     File Gambar QRIS {{ $hasQrisImage ? '(Pilih file baru untuk mengganti)' : '' }}
                                 </label>
 

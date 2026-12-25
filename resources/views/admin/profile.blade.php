@@ -128,7 +128,7 @@
 
                             <!-- Password Saat Ini -->
                             <div>
-                                <label for="current_password" class="block text-[13px] font-bold text-[#2B2D42] mb-1.5">
+                                <label for="current_password" class="block text-[13px] font-semibold text-[#2B2D42] mb-1.5">
                                     Password Saat Ini
                                 </label>
                                 <div class="relative">
@@ -139,7 +139,7 @@
                                         required
                                         autocomplete="current-password"
                                         placeholder="Masukkan password saat ini"
-                                        class="ac-input pr-11 {{ $errors->has('current_password') ? 'border-[#DC2626] focus:border-[#DC2626] focus:ring-[#DC2626]/20' : '' }}"
+                                        class="ac-input pl-3.5 pr-11 {{ $errors->has('current_password') ? 'ac-input-error' : '' }}"
                                     >
                                     <button
                                         type="button"
@@ -163,7 +163,7 @@
 
                             <!-- Password Baru + Indikator Kekuatan -->
                             <div>
-                                <label for="password" class="block text-[13px] font-bold text-[#2B2D42] mb-1.5">
+                                <label for="password" class="block text-[13px] font-semibold text-[#2B2D42] mb-1.5">
                                     Password Baru
                                 </label>
                                 <div class="relative">
@@ -176,7 +176,7 @@
                                         autocomplete="new-password"
                                         placeholder="Minimal 8 karakter"
                                         oninput="evaluatePasswordStrength()"
-                                        class="ac-input pr-11 {{ $errors->has('password') ? 'border-[#DC2626] focus:border-[#DC2626] focus:ring-[#DC2626]/20' : '' }}"
+                                        class="ac-input pl-3.5 pr-11 {{ $errors->has('password') ? 'ac-input-error' : '' }}"
                                     >
                                     <button
                                         type="button"
@@ -228,7 +228,7 @@
 
                             <!-- Konfirmasi Password Baru -->
                             <div>
-                                <label for="password_confirmation" class="block text-[13px] font-bold text-[#2B2D42] mb-1.5">
+                                <label for="password_confirmation" class="block text-[13px] font-semibold text-[#2B2D42] mb-1.5">
                                     Konfirmasi Password Baru
                                 </label>
                                 <div class="relative">
@@ -241,7 +241,7 @@
                                         autocomplete="new-password"
                                         placeholder="Ulangi password baru"
                                         oninput="evaluatePasswordMatch()"
-                                        class="ac-input pr-11"
+                                        class="ac-input pl-3.5 pr-11"
                                     >
                                     <button
                                         type="button"
