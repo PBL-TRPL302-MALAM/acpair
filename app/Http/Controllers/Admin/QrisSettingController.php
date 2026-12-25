@@ -8,7 +8,9 @@ use App\Support\AuditLogger;
 use App\Support\MediaStorage;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\Response;
 
 class QrisSettingController extends Controller
 {
@@ -29,7 +31,7 @@ class QrisSettingController extends Controller
         $version = $updatedAt ? $updatedAt->timestamp : time();
 
         $qrisPreviewUrl = $hasQrisImage
-            ? MediaStorage::publicUrl($imagePath, $request, false, $resolvedDisk) . '?v=' . $version
+            ? route('admin.qris.image', ['v' => $version])
             : null;
 
         return view('admin.qris.index', [
@@ -38,6 +40,30 @@ class QrisSettingController extends Controller
             'qrisImagePath' => $hasQrisImage ? $imagePath : null,
             'merchantName' => $merchantSetting?->value ?? '',
             'updatedAt' => $updatedAt,
+        ]);
+    }
+
+    public function image(): Response
+    {
+        $imagePath = $this->normalizePublicPath(
+            Setting::getValue(Setting::KEY_QRIS_IMAGE_PATH)
+        );
+        $resolvedDisk = $imagePath !== null ? MediaStorage::resolvePublicDiskFor($imagePath) : null;
+
+        if ($imagePath === null || $resolvedDisk === null) {
+            abort(404, 'Gambar QRIS belum tersedia.');
+        }
+
+        $mimeType = Storage::disk($resolvedDisk)->mimeType($imagePath) ?: 'image/png';
+        $allowedMimes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+        if (! in_array(strtolower((string) $mimeType), $allowedMimes, true)) {
+            abort(404, 'Format gambar QRIS tidak valid.');
+        }
+
+        return Storage::disk($resolvedDisk)->response($imagePath, basename($imagePath), [
+            'Content-Type' => $mimeType,
+            'Cache-Control' => 'private, max-age=300, must-revalidate',
+            'X-Content-Type-Options' => 'nosniff',
         ]);
     }
 

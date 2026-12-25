@@ -7,6 +7,8 @@ use App\Models\Setting;
 use App\Support\MediaStorage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
+use Symfony\Component\HttpFoundation\Response;
 
 class SettingController extends Controller
 {
@@ -25,21 +27,25 @@ class SettingController extends Controller
         $relativePath = $this->normalizePublicPath($imageSetting?->value);
         $resolvedDisk = $relativePath !== null ? MediaStorage::resolvePublicDiskFor($relativePath) : null;
 
-        $qrisUrl = $resolvedDisk !== null
-            ? MediaStorage::publicUrl($relativePath, $request, true, $resolvedDisk)
-            : null;
-
-        $merchantName = $merchantSetting?->value;
-        $merchantName = ($merchantName !== null && trim($merchantName) !== '')
-            ? trim($merchantName)
-            : null;
-
         $latestUpdatedAt = collect([$imageSetting?->updated_at, $merchantSetting?->updated_at])
             ->filter()
             ->sortByDesc(fn ($dt) => $dt->getTimestamp())
             ->first();
 
         $updatedAt = $latestUpdatedAt?->toIso8601String();
+        $version = $latestUpdatedAt ? $latestUpdatedAt->getTimestamp() : time();
+
+        $qrisUrl = null;
+        if ($resolvedDisk !== null) {
+            $qrisUrl = MediaStorage::isLocalDriver($resolvedDisk)
+                ? MediaStorage::publicUrl($relativePath, $request, true, $resolvedDisk)
+                : $this->buildHttpsApiQrisImageUrl($request, $version);
+        }
+
+        $merchantName = $merchantSetting?->value;
+        $merchantName = ($merchantName !== null && trim($merchantName) !== '')
+            ? trim($merchantName)
+            : null;
 
         $payload = [
             'qris_url' => $qrisUrl,
@@ -51,6 +57,30 @@ class SettingController extends Controller
             'success' => true,
             ...$payload,
             'data' => $payload,
+        ]);
+    }
+
+    public function qrisImage(): Response
+    {
+        $relativePath = $this->normalizePublicPath(
+            Setting::getValue(Setting::KEY_QRIS_IMAGE_PATH)
+        );
+        $resolvedDisk = $relativePath !== null ? MediaStorage::resolvePublicDiskFor($relativePath) : null;
+
+        if ($relativePath === null || $resolvedDisk === null) {
+            abort(404, 'Gambar QRIS belum tersedia.');
+        }
+
+        $mimeType = Storage::disk($resolvedDisk)->mimeType($relativePath) ?: 'image/png';
+        $allowedMimes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+        if (! in_array(strtolower((string) $mimeType), $allowedMimes, true)) {
+            abort(404, 'Format gambar QRIS tidak valid.');
+        }
+
+        return Storage::disk($resolvedDisk)->response($relativePath, basename($relativePath), [
+            'Content-Type' => $mimeType,
+            'Cache-Control' => 'public, max-age=300, must-revalidate',
+            'X-Content-Type-Options' => 'nosniff',
         ]);
     }
 
@@ -75,6 +105,22 @@ class SettingController extends Controller
         }
 
         return $clean;
+    }
+
+    private function buildHttpsApiQrisImageUrl(Request $request, int $version): string
+    {
+        $host = $request->getHttpHost();
+        if ($host === '') {
+            $appUrl = (string) config('app.url', 'https://localhost');
+            $parsedHost = (string) parse_url($appUrl, PHP_URL_HOST);
+            $parsedPort = parse_url($appUrl, PHP_URL_PORT);
+            $host = $parsedHost !== '' ? $parsedHost : 'localhost';
+            if ($parsedPort !== null && ! in_array((int) $parsedPort, [80, 443], true)) {
+                $host .= ':' . $parsedPort;
+            }
+        }
+
+        return 'https://' . $host . '/api/settings/qris/image?v=' . $version;
     }
 
     private function buildHttpsStorageUrl(Request $request, string $relativePath): string

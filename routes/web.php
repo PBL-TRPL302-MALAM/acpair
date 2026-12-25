@@ -91,6 +91,8 @@ Route::prefix('admin')->name('admin.')->group(function (): void {
         // Pengaturan QRIS Dinamis
         Route::get('/pengaturan-qris', [QrisSettingController::class, 'index'])
             ->name('qris.index');
+        Route::get('/pengaturan-qris/gambar', [QrisSettingController::class, 'image'])
+            ->name('qris.image');
         Route::post('/pengaturan-qris', [QrisSettingController::class, 'update'])
             ->name('qris.update');
         Route::delete('/pengaturan-qris', [QrisSettingController::class, 'destroy'])

@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Route;
 // Endpoint Publik (katalog, pengaturan publik & autentikasi)
 Route::get('/layanan', [LayananController::class, 'index']);
 Route::get('/settings/qris', [SettingController::class, 'qris']);
+Route::get('/settings/qris/image', [SettingController::class, 'qrisImage']);
 
 Route::prefix('auth')->group(function (): void {
     Route::post('/otp/send', [AuthController::class, 'sendOtp'])
