@@ -4,12 +4,13 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Support\AuditLogger;
+use App\Support\MediaStorage;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\Response;
 
 class AdminPortalController extends Controller
 {
@@ -670,7 +671,7 @@ class AdminPortalController extends Controller
         }
 
         $relativeBuktiPath = self::normalizePrivatePaymentProofPath($trx->bukti_pembayaran ?? null);
-        $hasBuktiFile = $relativeBuktiPath !== '' && Storage::disk('local')->exists($relativeBuktiPath);
+        $hasBuktiFile = $relativeBuktiPath !== '' && MediaStorage::resolvePrivateDiskFor($relativeBuktiPath) !== null;
 
         return view('admin.transaksi.show', [
             'trx' => $trx,
@@ -678,7 +679,7 @@ class AdminPortalController extends Controller
         ]);
     }
 
-    public function transaksiBukti(Request $request, int $id): BinaryFileResponse
+    public function transaksiBukti(Request $request, int $id): Response
     {
         $pembayaran = DB::table('pembayaran')
             ->select('id', 'bukti_pembayaran')
@@ -690,12 +691,30 @@ class AdminPortalController extends Controller
         }
 
         $relativePath = self::normalizePrivatePaymentProofPath($pembayaran->bukti_pembayaran ?? null);
-        if ($relativePath === '' || ! Storage::disk('local')->exists($relativePath)) {
+        $resolvedDisk = $relativePath !== '' ? MediaStorage::resolvePrivateDiskFor($relativePath) : null;
+        if ($resolvedDisk === null) {
             abort(404, 'Bukti pembayaran belum tersedia untuk transaksi ini.');
         }
 
+        $allowedMimes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+
+        if (! MediaStorage::isLocalDriver($resolvedDisk)) {
+            $mimeType = Storage::disk($resolvedDisk)->mimeType($relativePath) ?: '';
+            if (! in_array(strtolower((string) $mimeType), $allowedMimes, true)) {
+                abort(404, 'Format file bukti pembayaran tidak valid.');
+            }
+
+            return MediaStorage::streamPrivateFile(
+                $resolvedDisk,
+                $relativePath,
+                $request->boolean('download'),
+                basename($relativePath),
+                ['Content-Type' => $mimeType]
+            );
+        }
+
         $privateRoot = realpath(storage_path('app/private'));
-        $fullPath = Storage::disk('local')->path($relativePath);
+        $fullPath = Storage::disk($resolvedDisk)->path($relativePath);
         $realFilePath = realpath($fullPath);
 
         if ($privateRoot === false || $realFilePath === false || ! is_file($realFilePath)) {
@@ -709,8 +728,7 @@ class AdminPortalController extends Controller
             abort(403, 'Akses ditolak: File berada di luar penyimpanan privat.');
         }
 
-        $mimeType = Storage::disk('local')->mimeType($relativePath) ?: (mime_content_type($realFilePath) ?: '');
-        $allowedMimes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+        $mimeType = Storage::disk($resolvedDisk)->mimeType($relativePath) ?: (mime_content_type($realFilePath) ?: '');
 
         if (! in_array(strtolower((string) $mimeType), $allowedMimes, true)) {
             abort(404, 'Format file bukti pembayaran tidak valid.');

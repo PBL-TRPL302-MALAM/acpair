@@ -4,9 +4,9 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Setting;
+use App\Support\MediaStorage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
 
 class SettingController extends Controller
 {
@@ -23,10 +23,10 @@ class SettingController extends Controller
             ->first();
 
         $relativePath = $this->normalizePublicPath($imageSetting?->value);
-        $hasFile = $relativePath !== null && Storage::disk('public')->exists($relativePath);
+        $resolvedDisk = $relativePath !== null ? MediaStorage::resolvePublicDiskFor($relativePath) : null;
 
-        $qrisUrl = $hasFile
-            ? $this->buildHttpsStorageUrl($request, $relativePath)
+        $qrisUrl = $resolvedDisk !== null
+            ? MediaStorage::publicUrl($relativePath, $request, true, $resolvedDisk)
             : null;
 
         $merchantName = $merchantSetting?->value;

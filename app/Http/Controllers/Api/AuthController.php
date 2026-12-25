@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Services\OtpMailService;
 use App\Support\AuditLogger;
+use App\Support\MediaStorage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -889,18 +890,13 @@ class AuthController extends Controller
     }
 
     /**
-     * Memindahkan file foto kamera depan, KTP, dan sertifikat ke storage/app/private/verifikasi.
+     * Memindahkan file foto kamera depan, KTP, dan sertifikat ke disk privat (verifikasi/).
      *
      * @return array{foto_kamera_depan: ?string, ktp: ?string, sertifikat: ?string, primary: ?string, secondary: ?string}
      */
     public static function storeUploadedTeknisiDocuments(Request $request): array
     {
-        $targetDir = storage_path('app/private/verifikasi');
-        if (! file_exists($targetDir)) {
-            mkdir($targetDir, 0755, true);
-        }
-
-        $storePrivateFile = static function (string $field, string $prefix) use ($request, $targetDir): ?string {
+        $storePrivateFile = static function (string $field, string $prefix) use ($request): ?string {
             if (! $request->hasFile($field)) {
                 return null;
             }
@@ -911,9 +907,8 @@ class AuthController extends Controller
             $ext = strtolower((string) ($file->getClientOriginalExtension() ?: $file->guessExtension() ?: 'bin'));
             $safeExt = preg_replace('/[^a-z0-9]/', '', $ext) ?: 'bin';
             $filename = time() . '_' . $prefix . '_' . Str::lower(Str::random(10)) . '.' . $safeExt;
-            $file->move($targetDir, $filename);
 
-            return 'verifikasi/' . $filename;
+            return MediaStorage::storePrivateFile($file, 'verifikasi', $filename);
         };
 
         $fotoKameraDepanPath = $storePrivateFile('foto_kamera_depan', 'selfie');
@@ -946,22 +941,24 @@ class AuthController extends Controller
     }
 
     /**
-     * Menyimpan / memperbarui berkas JSON pendamping storage/app/private/dokumen_teknisi_{id}.json.
+     * Menyimpan / memperbarui berkas JSON pendamping dokumen_teknisi_{id}.json di disk privat.
      *
      * @return array<int, string>
      */
     public static function syncTeknisiDocumentJson(int $teknisiId, ?string $primary, ?string $secondary, ?string $fotoKameraDepan = null): array
     {
-        $privateDir = storage_path('app/private');
-        if (! file_exists($privateDir)) {
-            mkdir($privateDir, 0755, true);
-        }
-
-        $jsonPath = storage_path("app/private/dokumen_teknisi_{$teknisiId}.json");
-        $legacyJsonPath = storage_path("app/dokumen_teknisi_{$teknisiId}.json");
+        $jsonRelativePath = "dokumen_teknisi_{$teknisiId}.json";
+        $jsonPath = storage_path("app/private/{$jsonRelativePath}");
+        $legacyJsonPath = storage_path("app/{$jsonRelativePath}");
 
         $existingData = null;
-        if (file_exists($jsonPath)) {
+        $existingDisk = MediaStorage::resolvePrivateDiskFor($jsonRelativePath);
+        if ($existingDisk !== null) {
+            $rawJson = \Illuminate\Support\Facades\Storage::disk($existingDisk)->get($jsonRelativePath);
+            if (is_string($rawJson)) {
+                $existingData = json_decode($rawJson, true);
+            }
+        } elseif (file_exists($jsonPath)) {
             $existingData = json_decode((string) @file_get_contents($jsonPath), true);
         } elseif (file_exists($legacyJsonPath)) {
             $existingData = json_decode((string) @file_get_contents($legacyJsonPath), true);
@@ -973,18 +970,19 @@ class AuthController extends Controller
         $dokumenList = array_values(array_filter([$resolvedPrimary, $resolvedSecondary]));
 
         if (! empty($dokumenList) || $resolvedSelfie !== null) {
-            @file_put_contents(
-                $jsonPath,
-                json_encode([
-                    'teknisi_id' => $teknisiId,
-                    'foto_kamera_depan' => $resolvedSelfie,
-                    'dokumen_ktp' => $resolvedPrimary,
-                    'dokumen_sertifikat' => $resolvedSecondary,
-                    'dokumen_verifikasi' => $resolvedPrimary,
-                    'dokumen_pendukung' => $resolvedSecondary,
-                    'dokumen_list' => $dokumenList,
-                ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)
-            );
+            $encoded = json_encode([
+                'teknisi_id' => $teknisiId,
+                'foto_kamera_depan' => $resolvedSelfie,
+                'dokumen_ktp' => $resolvedPrimary,
+                'dokumen_sertifikat' => $resolvedSecondary,
+                'dokumen_verifikasi' => $resolvedPrimary,
+                'dokumen_pendukung' => $resolvedSecondary,
+                'dokumen_list' => $dokumenList,
+            ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+
+            if (is_string($encoded)) {
+                MediaStorage::putPrivateContents($jsonRelativePath, $encoded);
+            }
         }
 
         return $dokumenList;

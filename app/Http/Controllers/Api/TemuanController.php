@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Support\AuditLogger;
+use App\Support\MediaStorage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -70,6 +71,7 @@ class TemuanController extends Controller
                 $item->estimasi_biaya = (float) ($item->estimasi_biaya ?? 0);
                 $item->status_approval = (string) ($item->status_approval ?: 'menunggu');
                 $item->status_pembayaran = (string) ($item->status_pembayaran ?: 'belum_dibayar');
+                $item->foto_url = MediaStorage::publicUrl($item->foto_path ?? null);
 
                 return $item;
             })
@@ -112,17 +114,9 @@ class TemuanController extends Controller
 
         $fotoPath = null;
         if ($request->hasFile('foto_path') && $request->file('foto_path')->isValid()) {
-            try {
-                $fotoPath = $request->file('foto_path')->store('temuan_tambahan', 'public');
-            } catch (\Throwable) {
-                $fotoPath = 'temuan_tambahan/' . $request->file('foto_path')->hashName();
-            }
+            $fotoPath = MediaStorage::storePublicFile($request->file('foto_path'), 'temuan_tambahan');
         } elseif ($request->hasFile('foto') && $request->file('foto')->isValid()) {
-            try {
-                $fotoPath = $request->file('foto')->store('temuan_tambahan', 'public');
-            } catch (\Throwable) {
-                $fotoPath = 'temuan_tambahan/' . $request->file('foto')->hashName();
-            }
+            $fotoPath = MediaStorage::storePublicFile($request->file('foto'), 'temuan_tambahan');
         } elseif (is_string($request->input('foto_path')) && trim($request->input('foto_path')) !== '') {
             $fotoPath = substr(trim($request->input('foto_path')), 0, 255);
         }
@@ -188,6 +182,10 @@ class TemuanController extends Controller
             )
             ->where('id', $temuanId)
             ->first();
+
+        if ($temuan) {
+            $temuan->foto_url = MediaStorage::publicUrl($temuan->foto_path ?? null);
+        }
 
         return response()->json([
             'success' => true,
@@ -334,6 +332,7 @@ class TemuanController extends Controller
             $updatedTemuan->biaya_utama = $result['biaya_utama'];
             $updatedTemuan->biaya_tambahan_total = $result['biaya_tambahan_total'];
             $updatedTemuan->biaya_final = $result['biaya_final'];
+            $updatedTemuan->foto_url = MediaStorage::publicUrl($updatedTemuan->foto_path ?? null);
         }
 
         return response()->json([

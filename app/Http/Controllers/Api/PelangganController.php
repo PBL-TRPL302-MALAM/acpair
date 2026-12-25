@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Support\AuditLogger;
+use App\Support\MediaStorage;
 use Closure;
 use finfo;
 use Illuminate\Http\JsonResponse;
@@ -11,6 +12,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -372,6 +374,40 @@ class PelangganController extends Controller
             ], 403);
         }
 
+        $relativeStoragePath = 'profile/' . $relativeFile;
+        $resolvedDisk = MediaStorage::resolvePrivateDiskFor($relativeStoragePath);
+
+        if ($resolvedDisk !== null && ! MediaStorage::isLocalDriver($resolvedDisk)) {
+            $fileBytes = Storage::disk($resolvedDisk)->get($relativeStoragePath);
+            if (! is_string($fileBytes) || $fileBytes === '') {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'File foto profil tidak dapat dibaca.',
+                ], 404);
+            }
+
+            $mimeType = self::detectImageMimeFromBuffer($fileBytes);
+            if ($mimeType === null) {
+                $this->recordDeniedPhotoAccess($request, $id, 'disallowed_mime_type');
+
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Format file foto profil tidak diizinkan.',
+                ], 403);
+            }
+
+            return MediaStorage::streamPrivateFile(
+                $resolvedDisk,
+                $relativeStoragePath,
+                false,
+                $relativeFile,
+                [
+                    'Content-Type' => $mimeType,
+                    'Cache-Control' => 'private, max-age=3600',
+                ]
+            );
+        }
+
         $profileBaseDir = self::ensurePrivateProfileDirectory();
         $candidatePath = $profileBaseDir . DIRECTORY_SEPARATOR . $relativeFile;
 
@@ -544,7 +580,7 @@ class PelangganController extends Controller
     }
 
     /**
-     * Menyimpan file gambar foto profil pelanggan ke storage/app/private/profile.
+     * Menyimpan file gambar foto profil pelanggan ke disk privat (profile/).
      */
     public static function storeUploadedProfilePhoto(Request $request, int $pelangganId): ?string
     {
@@ -562,34 +598,21 @@ class PelangganController extends Controller
             : false;
 
         if (! is_string($bytes) || $bytes === '' || strlen($bytes) > self::MAX_PROFILE_PHOTO_BYTES) {
-            return null;
+            throw new \RuntimeException('File foto profil kosong, tidak dapat dibaca, atau melebihi batas ukuran.');
         }
 
         $detectedMime = self::detectImageMimeFromBuffer($bytes);
         if ($detectedMime === null) {
-            return null;
+            throw new \RuntimeException('Format file foto profil tidak valid.');
         }
 
-        $profileDir = self::ensurePrivateProfileDirectory();
         $ext = self::MIME_TO_EXTENSION[$detectedMime] ?? 'jpg';
         $safeFilename = 'pelanggan_' . $pelangganId . '_' . time() . '_' . Str::lower(Str::random(8)) . '.' . $ext;
-        $targetPath = $profileDir . DIRECTORY_SEPARATOR . $safeFilename;
+        $relativePath = 'profile/' . $safeFilename;
 
-        try {
-            $file->move($profileDir, $safeFilename);
-        } catch (\Throwable) {
-            if (@file_put_contents($targetPath, $bytes) === false) {
-                return null;
-            }
-        }
+        MediaStorage::putPrivateContents($relativePath, $bytes);
 
-        if (! is_file($targetPath)) {
-            if (@file_put_contents($targetPath, $bytes) === false) {
-                return null;
-            }
-        }
-
-        return 'profile/' . $safeFilename;
+        return $relativePath;
     }
 
     /**

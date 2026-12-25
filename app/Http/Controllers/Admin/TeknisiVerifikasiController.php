@@ -4,12 +4,13 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Support\AuditLogger;
+use App\Support\MediaStorage;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\Response;
 
 class TeknisiVerifikasiController extends Controller
 {
@@ -367,10 +368,37 @@ class TeknisiVerifikasiController extends Controller
     }
 
     /**
-     * Menyajikan file dari storage/app/private secara aman dengan proteksi traversal dan cek eksistensi.
+     * Menyajikan file dari disk privat (S3 / storage/app/private) secara aman dengan proteksi traversal dan cek eksistensi.
      */
-    private function servePrivateVerifikasiFile(Request $request, int $id, string $rawDocPath): BinaryFileResponse
+    private function servePrivateVerifikasiFile(Request $request, int $id, string $rawDocPath): Response
     {
+        $relativePath = self::normalizePrivateVerifikasiPath($rawDocPath);
+        if (str_contains($relativePath, '..')) {
+            AuditLogger::record(
+                aktorTipe: $request->hasSession() && $request->session()->has('admin_id') ? 'admin' : 'guest',
+                aktorId: $request->hasSession() && $request->session()->has('admin_id') ? (int) $request->session()->get('admin_id') : null,
+                aksi: 'akses_dokumen_ditolak',
+                eventType: AuditLogger::EVENT_UNAUTHORIZED_ACTION,
+                objectType: 'teknisi',
+                objectId: $id,
+                result: AuditLogger::RESULT_DENIED,
+                statusCode: 403,
+                keterangan: "objek=teknisi#{$id}; hasil=ditolak; ket=Path dokumen tidak valid (terdeteksi traversal)",
+                details: ['reason' => 'invalid_path_traversal'],
+                request: $request
+            );
+            abort(403, 'Path dokumen tidak valid.');
+        }
+
+        $resolvedDisk = MediaStorage::resolvePrivateDiskFor($relativePath);
+        if ($resolvedDisk !== null && ! MediaStorage::isLocalDriver($resolvedDisk)) {
+            return MediaStorage::streamPrivateFile(
+                $resolvedDisk,
+                $relativePath,
+                $request->boolean('download')
+            );
+        }
+
         $realFilePath = $this->resolveExistingPrivateFilePath($rawDocPath, function (string $reason) use ($request, $id): void {
             if ($reason === 'invalid_path_traversal') {
                 $msg = 'Path dokumen tidak valid (terdeteksi traversal)';
@@ -510,12 +538,15 @@ class TeknisiVerifikasiController extends Controller
                 return ['path' => null, 'exists' => false, 'is_pdf' => false];
             }
 
-            $realPath = $this->resolveExistingPrivateFilePath($path);
+            $relativePath = self::normalizePrivateVerifikasiPath($path);
+            $exists = ! str_contains($relativePath, '..')
+                && (MediaStorage::resolvePrivateDiskFor($relativePath) !== null
+                    || $this->resolveExistingPrivateFilePath($path) !== null);
             $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
 
             return [
                 'path' => $path,
-                'exists' => $realPath !== null,
+                'exists' => $exists,
                 'is_pdf' => $ext === 'pdf',
             ];
         };
@@ -546,6 +577,18 @@ class TeknisiVerifikasiController extends Controller
      */
     private function readTeknisiJsonData(int $id): array
     {
+        $jsonRelativePath = "dokumen_teknisi_{$id}.json";
+        $resolvedDisk = MediaStorage::resolvePrivateDiskFor($jsonRelativePath);
+        if ($resolvedDisk !== null) {
+            $raw = Storage::disk($resolvedDisk)->get($jsonRelativePath);
+            if (is_string($raw)) {
+                $decoded = @json_decode($raw, true);
+                if (is_array($decoded)) {
+                    return $decoded;
+                }
+            }
+        }
+
         $jsonCandidates = [
             storage_path("app/private/dokumen_teknisi_{$id}.json"),
             storage_path("app/dokumen_teknisi_{$id}.json"),

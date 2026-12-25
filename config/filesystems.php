@@ -17,6 +17,29 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Separated Public & Private Media Disks
+    |--------------------------------------------------------------------------
+    |
+    | When FILESYSTEM_DISK=s3 (e.g. Railway Bucket acpair-media), both public
+    | (qris/, temuan_tambahan/) and private (verifikasi/, profile/,
+    | bukti_pembayaran/) prefixes default to the 's3' disk with explicit
+    | visibility, unless overridden via FILESYSTEM_PUBLIC_DISK /
+    | FILESYSTEM_PRIVATE_DISK. Locally, they default to 'public' and 'local'.
+    |
+    */
+
+    'public_disk' => env(
+        'FILESYSTEM_PUBLIC_DISK',
+        env('FILESYSTEM_DISK', 'local') === 's3' ? 's3' : 'public'
+    ),
+
+    'private_disk' => env(
+        'FILESYSTEM_PRIVATE_DISK',
+        env('FILESYSTEM_DISK', 'local') === 's3' ? 's3' : 'local'
+    ),
+
+    /*
+    |--------------------------------------------------------------------------
     | Filesystem Disks
     |--------------------------------------------------------------------------
     |
@@ -56,7 +79,7 @@ return [
             'url' => env('AWS_URL'),
             'endpoint' => env('AWS_ENDPOINT'),
             'use_path_style_endpoint' => env('AWS_USE_PATH_STYLE_ENDPOINT', false),
-            'throw' => false,
+            'throw' => env('AWS_THROW', true),
             'report' => false,
         ],
 

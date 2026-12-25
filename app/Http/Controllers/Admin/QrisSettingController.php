@@ -5,9 +5,9 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Setting;
 use App\Support\AuditLogger;
+use App\Support\MediaStorage;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 
 class QrisSettingController extends Controller
@@ -22,13 +22,14 @@ class QrisSettingController extends Controller
             ->first();
 
         $imagePath = $this->normalizePublicPath($imageSetting?->value);
-        $hasQrisImage = $imagePath !== null && Storage::disk('public')->exists($imagePath);
+        $resolvedDisk = $imagePath !== null ? MediaStorage::resolvePublicDiskFor($imagePath) : null;
+        $hasQrisImage = $resolvedDisk !== null;
 
         $updatedAt = $imageSetting?->updated_at ?? $merchantSetting?->updated_at;
         $version = $updatedAt ? $updatedAt->timestamp : time();
 
         $qrisPreviewUrl = $hasQrisImage
-            ? asset('storage/' . $imagePath) . '?v=' . $version
+            ? MediaStorage::publicUrl($imagePath, $request, false, $resolvedDisk) . '?v=' . $version
             : null;
 
         return view('admin.qris.index', [
@@ -55,7 +56,7 @@ class QrisSettingController extends Controller
         $oldPath = $this->normalizePublicPath(
             Setting::getValue(Setting::KEY_QRIS_IMAGE_PATH)
         );
-        $hasExistingImage = $oldPath !== null && Storage::disk('public')->exists($oldPath);
+        $hasExistingImage = $oldPath !== null && MediaStorage::resolvePublicDiskFor($oldPath) !== null;
 
         if (! $request->hasFile('qris_image') && ! $hasExistingImage) {
             return back()
@@ -67,11 +68,11 @@ class QrisSettingController extends Controller
 
         $uploadedNewImage = false;
         if ($request->hasFile('qris_image')) {
-            $newPath = $request->file('qris_image')->store('qris', 'public');
+            $newPath = MediaStorage::storePublicFile($request->file('qris_image'), 'qris');
             $newPath = $this->normalizePublicPath($newPath) ?? $newPath;
 
-            if ($oldPath !== null && $oldPath !== $newPath && Storage::disk('public')->exists($oldPath)) {
-                Storage::disk('public')->delete($oldPath);
+            if ($oldPath !== null && $oldPath !== $newPath) {
+                MediaStorage::deletePublic($oldPath);
             }
 
             Setting::setValue(Setting::KEY_QRIS_IMAGE_PATH, $newPath);
@@ -119,8 +120,8 @@ class QrisSettingController extends Controller
             Setting::getValue(Setting::KEY_QRIS_IMAGE_PATH)
         );
 
-        if ($oldPath !== null && Storage::disk('public')->exists($oldPath)) {
-            Storage::disk('public')->delete($oldPath);
+        if ($oldPath !== null) {
+            MediaStorage::deletePublic($oldPath);
         }
 
         Setting::setValue(Setting::KEY_QRIS_IMAGE_PATH, null);

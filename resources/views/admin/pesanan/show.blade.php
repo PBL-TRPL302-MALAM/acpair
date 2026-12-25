@@ -300,15 +300,18 @@
                                 </div>
 
                                 @if (!empty($temuan->foto_path))
+                                    @php
+                                        $temuanFotoUrl = $temuan->foto_url ?? \App\Support\MediaStorage::publicUrl($temuan->foto_path) ?? asset($temuan->foto_path);
+                                    @endphp
                                     <button
                                         type="button"
-                                        data-lightbox-src="{{ asset($temuan->foto_path) }}"
+                                        data-lightbox-src="{{ $temuanFotoUrl }}"
                                         data-lightbox-caption="Bukti Temuan — {{ $temuan->deskripsi }}"
                                         class="group relative w-16 h-16 rounded-xl overflow-hidden border border-[#E6B89C] bg-white shrink-0 cursor-zoom-in"
                                         title="Klik untuk memperbesar foto bukti temuan"
                                     >
                                         <img
-                                            src="{{ asset($temuan->foto_path) }}"
+                                            src="{{ $temuanFotoUrl }}"
                                             alt="Foto bukti temuan"
                                             class="w-full h-full object-cover group-hover:scale-105 transition"
                                         >

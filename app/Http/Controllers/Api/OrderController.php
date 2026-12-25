@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Support\AuditLogger;
+use App\Support\MediaStorage;
 use App\Support\OrderBroadcastService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -955,10 +956,7 @@ class OrderController extends Controller
             if ($buktiFile instanceof UploadedFile && $buktiFile->isValid()) {
                 $ext = strtolower($buktiFile->getClientOriginalExtension() ?: $buktiFile->extension() ?: 'jpg');
                 $safeFilename = 'bukti_order_' . $id . '_' . $now->format('YmdHis') . '_' . Str::lower(Str::random(8)) . '.' . $ext;
-                $storedPath = $buktiFile->storeAs('bukti_pembayaran', $safeFilename, 'local');
-                if (is_string($storedPath) && $storedPath !== '') {
-                    $buktiPembayaranPath = $storedPath;
-                }
+                $buktiPembayaranPath = MediaStorage::storePrivateFile($buktiFile, 'bukti_pembayaran', $safeFilename);
             }
 
             $biayaFinal = (float) ($order->biaya_final ?? $order->biaya_utama ?? 0);
