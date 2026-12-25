@@ -917,6 +917,7 @@ class OrderController extends Controller
                     'id',
                     'pelanggan_id',
                     'teknisi_id',
+                    'status',
                     'biaya_utama',
                     'biaya_tambahan_total',
                     'biaya_final'
@@ -938,10 +939,17 @@ class OrderController extends Controller
                 return ['status' => 'forbidden'];
             }
 
-            // Cek apakah sudah ada pembayaran settlement untuk order ini
+            if ((string) $order->status !== 'selesai') {
+                return [
+                    'status' => 'invalid_order_status',
+                    'current_status' => (string) $order->status,
+                ];
+            }
+
+            // Cek apakah sudah ada pembayaran lunas/settlement untuk order ini
             $existingSettlement = DB::table('pembayaran')
                 ->where('order_id', $id)
-                ->where('status', 'settlement')
+                ->whereIn('status', ['settlement', 'lunas', 'dibayar'])
                 ->orderByDesc('id')
                 ->first();
 
@@ -1029,8 +1037,24 @@ class OrderController extends Controller
             return $this->forbiddenResponse($request, 'orders', $id);
         }
 
+        if ($result['status'] === 'invalid_order_status') {
+            return response()->json([
+                'success' => false,
+                'code' => 'ORDER_NOT_COMPLETED',
+                'message' => "Pembayaran hanya dapat dilakukan jika status pesanan sudah selesai (status saat ini: {$result['current_status']}).",
+            ], 422);
+        }
+
+        if ($result['status'] === 'already_paid') {
+            return response()->json([
+                'success' => false,
+                'code' => 'ORDER_ALREADY_PAID',
+                'already_paid' => true,
+                'message' => 'Pesanan ini sudah berstatus lunas/dibayar.',
+            ], 422);
+        }
+
         $pembayaranId = $result['pembayaran_id'];
-        $alreadyPaid = ($result['status'] === 'already_paid');
 
         $pembayaran = DB::table('pembayaran')
             ->select(
@@ -1050,10 +1074,8 @@ class OrderController extends Controller
 
         return response()->json([
             'success' => true,
-            'already_paid' => $alreadyPaid,
-            'message' => $alreadyPaid
-                ? 'Pesanan sudah lunas sebelumnya'
-                : 'Pembayaran berhasil dikonfirmasi',
+            'already_paid' => false,
+            'message' => 'Pembayaran berhasil dikonfirmasi',
             'data' => $pembayaran,
         ]);
     }

@@ -10,7 +10,6 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 class TeknisiController extends Controller
@@ -291,9 +290,11 @@ class TeknisiController extends Controller
             );
         });
 
+        AuthController::revokeUserAuthTokens('teknisi', $id);
+
         return response()->json([
             'success' => true,
-            'message' => 'PIN keamanan akun berhasil diperbarui.',
+            'message' => 'PIN keamanan akun berhasil diperbarui. Silakan login ulang dengan PIN baru.',
         ]);
     }
     public function reapply(Request $request, int $id): JsonResponse
@@ -301,6 +302,10 @@ class TeknisiController extends Controller
         $validated = $request->validate([
             'nama' => ['nullable', 'string', 'max:255'],
             'pin' => ['nullable', 'digits:6'],
+            'pin_lama' => ['nullable', 'digits:6'],
+            'current_pin' => ['nullable', 'digits:6'],
+            'pin_baru' => ['nullable', 'digits:6'],
+            'new_pin' => ['nullable', 'digits:6'],
             'domisili_kota' => ['nullable', 'string', 'max:100'],
             'kompetensi' => ['nullable', 'string'],
             'foto_kamera_depan' => ['nullable', 'file', 'image', 'mimes:jpg,jpeg,png,webp', 'mimetypes:image/jpeg,image/png,image/webp', 'max:5120'],
@@ -319,6 +324,30 @@ class TeknisiController extends Controller
                 'success' => false,
                 'message' => 'Teknisi tidak ditemukan',
             ], 404);
+        }
+
+        if (! $this->authenticateTeknisiReapply($request, $teknisi, $validated)) {
+            AuditLogger::record(
+                aktorTipe: 'teknisi',
+                aktorId: $id,
+                aksi: 'reapply_teknisi_ditolak',
+                eventType: AuditLogger::EVENT_UNAUTHORIZED_ACTION,
+                objectType: 'teknisi',
+                objectId: $id,
+                result: AuditLogger::RESULT_DENIED,
+                statusCode: 401,
+                keterangan: "objek=teknisi#{$id}; hasil=ditolak; ket=Autentikasi pengajuan ulang verifikasi teknisi gagal (token/PIN tidak valid)",
+                details: [
+                    'reason' => 'invalid_authentication',
+                ],
+                request: $request
+            );
+
+            return response()->json([
+                'success' => false,
+                'code' => 'UNAUTHENTICATED',
+                'message' => 'Autentikasi gagal. Sertakan PIN akun yang sesuai atau token teknisi yang valid.',
+            ], 401);
         }
 
         if ($teknisi->status_verifikasi !== 'ditolak') {
@@ -365,8 +394,12 @@ class TeknisiController extends Controller
             'status_verifikasi' => 'menunggu',
         ];
 
-        if (! empty($validated['pin'])) {
-            $updateData['pin_hash'] = Hash::make($validated['pin']);
+        $newPin = $validated['pin_baru']
+            ?? $validated['new_pin']
+            ?? ((! empty($validated['pin_lama']) || ! empty($validated['current_pin'])) ? ($validated['pin'] ?? null) : null);
+
+        if (! empty($newPin)) {
+            $updateData['pin_hash'] = Hash::make($newPin);
         }
 
         DB::transaction(function () use ($id, $teknisi, $updateData, $finalFotoKameraDepan, $finalPrimary, $finalSertifikat, $fotoKameraDepan, $primaryDokumen, $secondaryDokumen, $request): void {
@@ -399,6 +432,10 @@ class TeknisiController extends Controller
                 request: $request
             );
         });
+
+        if (! empty($newPin)) {
+            AuthController::revokeUserAuthTokens('teknisi', $id);
+        }
 
         $dokumenList = AuthController::syncTeknisiDocumentJson($id, $finalPrimary, $finalSertifikat, $finalFotoKameraDepan);
         $updated = AuthController::fetchTeknisiProfile($id, $finalSertifikat, $dokumenList);
@@ -530,22 +567,11 @@ class TeknisiController extends Controller
         $statusVerif = (string) ($teknisi->status_verifikasi ?? 'menunggu');
 
         if ($statusVerif === 'disetujui') {
-            $token = Str::random(60);
-            Cache::put("auth_token_{$token}", [
-                'role' => 'teknisi',
-                'user_id' => $teknisi->id,
-                'no_telepon' => $teknisi->no_telepon,
-                'nama' => $teknisi->nama,
-                'issued_at' => now()->timestamp,
-            ], now()->addDays(7));
-            AuthController::trackUserAuthToken('teknisi', (int) $teknisi->id, $token);
-
             return response()->json([
                 'success' => true,
                 'status_verifikasi' => 'disetujui',
                 'teknisi_id' => $teknisi->id,
-                'token' => $token,
-                'message' => 'Akun teknisi telah disetujui.',
+                'message' => 'Akun teknisi telah disetujui. Silakan login untuk mendapatkan token sesi.',
                 'data' => $teknisi,
             ]);
         }
@@ -1312,5 +1338,39 @@ class TeknisiController extends Controller
         }
 
         return response()->json($responsePayload);
+    }
+
+    /**
+     * Memverifikasi kepemilikan akun teknisi saat reapply melalui Bearer token aktif atau PIN akun.
+     *
+     * @param  array<string, mixed>  $validated
+     */
+    private function authenticateTeknisiReapply(Request $request, object $teknisi, array $validated): bool
+    {
+        $bearerToken = $request->bearerToken();
+        if (is_string($bearerToken) && $bearerToken !== '') {
+            $tokenData = Cache::get("auth_token_{$bearerToken}");
+            if (
+                is_array($tokenData)
+                && ($tokenData['role'] ?? null) === 'teknisi'
+                && (int) ($tokenData['user_id'] ?? 0) === (int) $teknisi->id
+            ) {
+                $pinResetAt = Cache::get("auth_pin_reset_at_teknisi_{$teknisi->id}");
+                if ($pinResetAt === null || (int) ($tokenData['issued_at'] ?? 0) > (int) $pinResetAt) {
+                    return true;
+                }
+            }
+        }
+
+        $authPin = (string) ($validated['pin_lama']
+            ?? $validated['current_pin']
+            ?? $validated['pin']
+            ?? '');
+
+        if ($authPin === '' || empty($teknisi->pin_hash)) {
+            return false;
+        }
+
+        return Hash::check(trim($authPin), (string) $teknisi->pin_hash);
     }
 }

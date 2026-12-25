@@ -40,8 +40,10 @@ Route::prefix('auth')->group(function (): void {
 // Endpoint onboarding teknisi sebelum disetujui (belum memiliki token aktif)
 Route::prefix('teknisi')->group(function (): void {
     Route::post('/{id}/reapply', [TeknisiController::class, 'reapply'])
+        ->middleware('throttle:5,1')
         ->whereNumber('id');
     Route::get('/{id}/status', [TeknisiController::class, 'status'])
+        ->middleware('throttle:15,1')
         ->whereNumber('id');
 });
 

@@ -112,61 +112,95 @@ class TemuanController extends Controller
             return $this->forbiddenResponse($request, 'temuan_tambahan', $id, 'teknisi_id_mismatch');
         }
 
-        $fotoPath = null;
-        if ($request->hasFile('foto_path') && $request->file('foto_path')->isValid()) {
-            $fotoPath = MediaStorage::storePublicFile($request->file('foto_path'), 'temuan_tambahan');
-        } elseif ($request->hasFile('foto') && $request->file('foto')->isValid()) {
-            $fotoPath = MediaStorage::storePublicFile($request->file('foto'), 'temuan_tambahan');
-        } elseif (is_string($request->input('foto_path')) && trim($request->input('foto_path')) !== '') {
-            $fotoPath = substr(trim($request->input('foto_path')), 0, 255);
+        $uploadedFile = null;
+        if ($request->hasFile('foto_path')) {
+            $uploadedFile = $request->file('foto_path');
+        } elseif ($request->hasFile('foto')) {
+            $uploadedFile = $request->file('foto');
+        }
+
+        if ($uploadedFile !== null && ! $uploadedFile->isValid()) {
+            return response()->json([
+                'success' => false,
+                'code' => 'INVALID_UPLOAD_FILE',
+                'message' => 'File foto temuan yang diunggah tidak valid atau gagal diterima server.',
+            ], 422);
+        }
+
+        if ($uploadedFile === null && is_string($request->input('foto_path')) && trim($request->input('foto_path')) !== '') {
+            return response()->json([
+                'success' => false,
+                'code' => 'INVALID_FOTO_PATH',
+                'message' => 'Foto temuan harus diunggah sebagai file yang valid, bukan path string.',
+            ], 422);
         }
 
         $teknisiId = (int) $validated['teknisi_id'];
         $estimasiBiaya = (float) $validated['estimasi_biaya'];
         $now = now();
+        $storedFotoPath = null;
 
-        $temuanId = DB::transaction(function () use (
-            $id,
-            $teknisiId,
-            $validated,
-            $fotoPath,
-            $estimasiBiaya,
-            $now,
-            $request
-        ): int {
-            $insertedId = DB::table('temuan_tambahan')->insertGetId([
-                'order_id' => $id,
-                'teknisi_id' => $teknisiId,
-                'deskripsi' => $validated['deskripsi'],
-                'foto_path' => $fotoPath,
-                'estimasi_biaya' => $estimasiBiaya,
-                'status_approval' => 'menunggu',
-                'status_pembayaran' => 'belum_dibayar',
-                'created_at' => $now,
-            ]);
+        try {
+            $temuanId = DB::transaction(function () use (
+                $id,
+                $teknisiId,
+                $validated,
+                $uploadedFile,
+                $estimasiBiaya,
+                $now,
+                $request,
+                &$storedFotoPath
+            ): int {
+                if ($uploadedFile !== null) {
+                    $storedFotoPath = MediaStorage::storePublicFile($uploadedFile, 'temuan_tambahan');
+                }
 
-            AuditLogger::record(
-                aktorTipe: 'teknisi',
-                aktorId: $teknisiId,
-                aksi: 'tambah_temuan_tambahan',
-                eventType: AuditLogger::EVENT_DATA_INSERT,
-                objectType: 'temuan_tambahan',
-                objectId: $insertedId,
-                result: AuditLogger::RESULT_SUCCESS,
-                statusCode: 201,
-                keterangan: "objek=temuan_tambahan#{$insertedId}; hasil=berhasil; ket=Menambahkan temuan kerusakan tambahan pada orders#{$id} (estimasi_biaya: {$estimasiBiaya})",
-                details: [
+                $insertedId = DB::table('temuan_tambahan')->insertGetId([
                     'order_id' => $id,
                     'teknisi_id' => $teknisiId,
+                    'deskripsi' => $validated['deskripsi'],
+                    'foto_path' => $storedFotoPath,
                     'estimasi_biaya' => $estimasiBiaya,
                     'status_approval' => 'menunggu',
-                ],
-                request: $request,
-                createdAt: $now
-            );
+                    'status_pembayaran' => 'belum_dibayar',
+                    'created_at' => $now,
+                ]);
 
-            return $insertedId;
-        });
+                AuditLogger::record(
+                    aktorTipe: 'teknisi',
+                    aktorId: $teknisiId,
+                    aksi: 'tambah_temuan_tambahan',
+                    eventType: AuditLogger::EVENT_DATA_INSERT,
+                    objectType: 'temuan_tambahan',
+                    objectId: $insertedId,
+                    result: AuditLogger::RESULT_SUCCESS,
+                    statusCode: 201,
+                    keterangan: "objek=temuan_tambahan#{$insertedId}; hasil=berhasil; ket=Menambahkan temuan kerusakan tambahan pada orders#{$id} (estimasi_biaya: {$estimasiBiaya})",
+                    details: [
+                        'order_id' => $id,
+                        'teknisi_id' => $teknisiId,
+                        'estimasi_biaya' => $estimasiBiaya,
+                        'status_approval' => 'menunggu',
+                    ],
+                    request: $request,
+                    createdAt: $now
+                );
+
+                return $insertedId;
+            });
+        } catch (\Throwable $e) {
+            if ($storedFotoPath !== null) {
+                MediaStorage::deletePublic($storedFotoPath);
+            }
+
+            report($e);
+
+            return response()->json([
+                'success' => false,
+                'code' => 'TEMUAN_STORE_FAILED',
+                'message' => 'Gagal menyimpan temuan atau mengunggah foto ke storage.',
+            ], 500);
+        }
 
         $temuan = DB::table('temuan_tambahan')
             ->select(
