@@ -12,7 +12,7 @@ use Illuminate\View\View;
 
 class QrisSettingController extends Controller
 {
-    public function index(): View
+    public function index(Request $request): View
     {
         $imageSetting = Setting::query()
             ->where('key', Setting::KEY_QRIS_IMAGE_PATH)

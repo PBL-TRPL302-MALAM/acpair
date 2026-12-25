@@ -34,7 +34,7 @@ class MediaStorage
     public static function storePublicFile(UploadedFile $file, string $directory, ?string $filename = null): string
     {
         $disk = self::publicDisk();
-        $options = ['disk' => $disk, 'visibility' => 'public'];
+        $options = self::storageOptions($disk, 'public');
 
         $path = $filename !== null
             ? $file->storeAs($directory, $filename, $options)
@@ -50,7 +50,7 @@ class MediaStorage
     public static function storePrivateFile(UploadedFile $file, string $directory, ?string $filename = null): string
     {
         $disk = self::privateDisk();
-        $options = ['disk' => $disk, 'visibility' => 'private'];
+        $options = self::storageOptions($disk, 'private');
 
         $path = $filename !== null
             ? $file->storeAs($directory, $filename, $options)
@@ -67,11 +67,27 @@ class MediaStorage
     {
         $disk = self::privateDisk();
         $cleanPath = ltrim(str_replace('\\', '/', $path), '/');
+        $options = self::storageOptions($disk, 'private');
+        unset($options['disk']);
 
-        $ok = Storage::disk($disk)->put($cleanPath, $contents, ['visibility' => 'private']);
+        $ok = Storage::disk($disk)->put($cleanPath, $contents, $options);
         if (! $ok) {
             throw new RuntimeException("Gagal menulis konten privat '{$cleanPath}' ke disk '{$disk}'.");
         }
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function storageOptions(string $disk, string $visibility): array
+    {
+        $options = ['disk' => $disk];
+
+        if (self::isLocalDriver($disk) || (bool) config("filesystems.disks.{$disk}.use_acl", false)) {
+            $options['visibility'] = $visibility;
+        }
+
+        return $options;
     }
 
     public static function resolvePublicDiskFor(string $relativePath): ?string
