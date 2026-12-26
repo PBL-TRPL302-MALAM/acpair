@@ -4,6 +4,7 @@ namespace App\Support;
 
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\Response;
@@ -109,23 +110,151 @@ class MediaStorage
         return null;
     }
 
+    /**
+     * Urutan kandidat disk privat:
+     * 1. Disk privat utama (sama dengan saat upload registrasi teknisi)
+     * 2. Disk default aplikasi (jika berbeda dengan disk privat)
+     * 3. Disk 'local' (fallback penyimpanan privat lokal)
+     *
+     * @return array<int, string>
+     */
+    public static function privateDiskCandidates(): array
+    {
+        $candidates = [
+            self::privateDisk(),
+            (string) config('filesystems.default', 'local'),
+            'local',
+        ];
+
+        $unique = [];
+        foreach ($candidates as $disk) {
+            $disk = trim($disk);
+            if ($disk === '' || in_array($disk, $unique, true)) {
+                continue;
+            }
+            if (! is_array(config("filesystems.disks.{$disk}"))) {
+                continue;
+            }
+            $unique[] = $disk;
+        }
+
+        return $unique;
+    }
+
     public static function resolvePrivateDiskFor(string $relativePath): ?string
+    {
+        return self::resolvePrivateDiskWithStatus($relativePath)['disk'];
+    }
+
+    /**
+     * Mencari disk privat yang menyimpan file tertentu beserta status error jika terjadi kegagalan disk/S3.
+     *
+     * @return array{disk: ?string, error: ?array{status: int, code: string, message: string, disk: string, detail: string}}
+     */
+    public static function resolvePrivateDiskWithStatus(string $relativePath): array
     {
         $clean = ltrim(str_replace('\\', '/', $relativePath), '/');
         if ($clean === '' || str_contains($clean, '..')) {
-            return null;
+            return ['disk' => null, 'error' => null];
         }
 
-        $primary = self::privateDisk();
-        if (Storage::disk($primary)->exists($clean)) {
-            return $primary;
+        $lastError = null;
+        foreach (self::privateDiskCandidates() as $disk) {
+            try {
+                if (Storage::disk($disk)->exists($clean)) {
+                    return ['disk' => $disk, 'error' => null];
+                }
+            } catch (\Throwable $e) {
+                $classified = self::classifyStorageException($e, $disk, $clean);
+                Log::error('Gagal memeriksa keberadaan file di disk privat.', [
+                    'disk' => $disk,
+                    'driver' => config("filesystems.disks.{$disk}.driver"),
+                    'path' => $clean,
+                    'http_status' => $classified['status'],
+                    'error_code' => $classified['code'],
+                    'exception' => $e::class,
+                    'message' => $e->getMessage(),
+                ]);
+                $lastError ??= $classified;
+            }
         }
 
-        if ($primary !== 'local' && Storage::disk('local')->exists($clean)) {
-            return 'local';
+        return ['disk' => null, 'error' => $lastError];
+    }
+
+    /**
+     * Mengklasifikasikan exception disk/S3 menjadi status HTTP 404, 403, atau 502.
+     *
+     * @return array{status: int, code: string, message: string, disk: string, detail: string}
+     */
+    public static function classifyStorageException(\Throwable $e, string $disk, string $path = ''): array
+    {
+        $statusCode = null;
+        $awsCode = '';
+        $messages = [];
+
+        $cur = $e;
+        $depth = 0;
+        while ($cur !== null && $depth < 6) {
+            $messages[] = $cur->getMessage();
+            if (method_exists($cur, 'getStatusCode')) {
+                $code = $cur->getStatusCode();
+                if (is_int($code) && $code >= 400) {
+                    $statusCode ??= $code;
+                }
+            }
+            if (method_exists($cur, 'getAwsErrorCode')) {
+                $errCode = (string) $cur->getAwsErrorCode();
+                if ($errCode !== '') {
+                    $awsCode = $errCode;
+                }
+            }
+            $cur = $cur->getPrevious();
+            $depth++;
         }
 
-        return null;
+        $combined = strtolower(implode(' | ', $messages) . ' ' . $awsCode);
+
+        if (
+            $statusCode === 404
+            || str_contains($combined, 'nosuchkey')
+            || str_contains($combined, 'notfound')
+            || str_contains($combined, '404 not found')
+            || str_contains($combined, 'file not found')
+        ) {
+            return [
+                'status' => 404,
+                'code' => 'STORAGE_FILE_NOT_FOUND',
+                'message' => 'File dokumen verifikasi tidak ditemukan di object storage.',
+                'disk' => $disk,
+                'detail' => $e->getMessage(),
+            ];
+        }
+
+        if (
+            $statusCode === 401
+            || $statusCode === 403
+            || str_contains($combined, 'accessdenied')
+            || str_contains($combined, 'forbidden')
+            || str_contains($combined, 'invalidaccesskeyid')
+            || str_contains($combined, 'signaturedoesnotmatch')
+        ) {
+            return [
+                'status' => 403,
+                'code' => 'STORAGE_ACCESS_DENIED',
+                'message' => 'Akses ke object storage ditolak saat membaca dokumen verifikasi.',
+                'disk' => $disk,
+                'detail' => $e->getMessage(),
+            ];
+        }
+
+        return [
+            'status' => 502,
+            'code' => 'STORAGE_BAD_GATEWAY',
+            'message' => 'Terjadi gangguan koneksi atau layanan saat mengakses object storage.',
+            'disk' => $disk,
+            'detail' => $e->getMessage(),
+        ];
     }
 
     public static function deletePublic(string $relativePath): void

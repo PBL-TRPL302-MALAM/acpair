@@ -4,8 +4,11 @@ namespace Tests\Feature;
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
+use RuntimeException;
 use Tests\TestCase;
 
 class TeknisiVerifikasiDokumenTest extends TestCase
@@ -170,5 +173,111 @@ class TeknisiVerifikasiDokumenTest extends TestCase
             ->get("/admin/teknisi/{$id}")
             ->assertOk()
             ->assertSee('Data teknisi lama belum memiliki foto kamera depan');
+    }
+
+    public function test_admin_can_stream_and_download_teknisi_verification_docs_from_s3_disk(): void
+    {
+        Storage::fake('s3');
+        Config::set('filesystems.default', 's3');
+        Config::set('filesystems.public_disk', 's3');
+        Config::set('filesystems.private_disk', 's3');
+
+        $selfie = UploadedFile::fake()->image('selfie_s3.jpg', 400, 400);
+        $ktp = UploadedFile::fake()->image('ktp_s3.png', 600, 400);
+        $sertifikat = UploadedFile::fake()->create('sertifikat_s3.pdf', 120, 'application/pdf');
+
+        Storage::disk('s3')->put('verifikasi/selfie_s3.jpg', $selfie->getContent());
+        Storage::disk('s3')->put('verifikasi/ktp_s3.png', $ktp->getContent());
+        Storage::disk('s3')->put('verifikasi/sertifikat_s3.pdf', $sertifikat->getContent());
+
+        $id = DB::table('teknisi')->insertGetId([
+            'no_telepon' => '081234567880',
+            'pin_hash' => Hash::make('123456'),
+            'nama' => 'Teknisi S3',
+            'dokumen_verifikasi' => 'verifikasi/ktp_s3.png',
+            'foto_kamera_depan' => 'verifikasi/selfie_s3.jpg',
+            'dokumen_ktp' => 'verifikasi/ktp_s3.png',
+            'dokumen_sertifikat' => 'verifikasi/sertifikat_s3.pdf',
+            'status_verifikasi' => 'menunggu',
+            'status_ketersediaan' => 'offline',
+            'rating_rata' => 0.0,
+            'created_at' => now(),
+        ]);
+
+        $this->withSession(['admin_id' => 1])
+            ->get("/admin/teknisi/{$id}/verifikasi-berkas/foto_kamera_depan")
+            ->assertOk();
+
+        $this->withSession(['admin_id' => 1])
+            ->get("/admin/teknisi/{$id}/verifikasi-berkas/ktp")
+            ->assertOk();
+
+        $this->withSession(['admin_id' => 1])
+            ->get("/admin/teknisi/{$id}/verifikasi-berkas/sertifikat?download=1")
+            ->assertOk();
+
+        $this->withSession(['admin_id' => 1])
+            ->get("/admin/teknisi/{$id}/dokumen")
+            ->assertOk();
+    }
+
+    public function test_private_disk_fallback_works_when_private_disk_differs_from_default_disk(): void
+    {
+        Storage::fake('s3');
+        Config::set('filesystems.default', 's3');
+        Config::set('filesystems.private_disk', 'local');
+
+        Storage::disk('s3')->put('verifikasi/fallback_ktp.jpg', 'img-bytes');
+
+        $id = DB::table('teknisi')->insertGetId([
+            'no_telepon' => '081234567881',
+            'pin_hash' => Hash::make('123456'),
+            'nama' => 'Teknisi Fallback',
+            'dokumen_verifikasi' => 'verifikasi/fallback_ktp.jpg',
+            'dokumen_ktp' => 'verifikasi/fallback_ktp.jpg',
+            'status_verifikasi' => 'menunggu',
+            'status_ketersediaan' => 'offline',
+            'rating_rata' => 0.0,
+            'created_at' => now(),
+        ]);
+
+        $this->withSession(['admin_id' => 1])
+            ->get("/admin/teknisi/{$id}/verifikasi-berkas/ktp")
+            ->assertOk();
+    }
+
+    public function test_s3_errors_return_structured_403_or_502_instead_of_500(): void
+    {
+        Config::set('filesystems.default', 's3');
+        Config::set('filesystems.private_disk', 's3');
+
+        $id = DB::table('teknisi')->insertGetId([
+            'no_telepon' => '081234567882',
+            'pin_hash' => Hash::make('123456'),
+            'nama' => 'Teknisi Error S3',
+            'dokumen_verifikasi' => 'verifikasi/err_ktp.jpg',
+            'dokumen_ktp' => 'verifikasi/err_ktp.jpg',
+            'status_verifikasi' => 'menunggu',
+            'status_ketersediaan' => 'offline',
+            'rating_rata' => 0.0,
+            'created_at' => now(),
+        ]);
+
+        Storage::shouldReceive('disk')
+            ->with('s3')
+            ->andReturn(new class {
+                public function exists(string $path): bool
+                {
+                    throw new RuntimeException('AccessDenied: Access Denied (403 Forbidden)');
+                }
+            });
+
+        $this->withSession(['admin_id' => 1])
+            ->getJson("/admin/teknisi/{$id}/verifikasi-berkas/ktp")
+            ->assertStatus(403)
+            ->assertJson([
+                'success' => false,
+                'code' => 'STORAGE_ACCESS_DENIED',
+            ]);
     }
 }

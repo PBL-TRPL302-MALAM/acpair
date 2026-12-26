@@ -8,6 +8,7 @@ use App\Support\MediaStorage;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\Response;
@@ -250,12 +251,12 @@ class TeknisiVerifikasiController extends Controller
     }
 
     /**
-     * Melayani berkas verifikasi spesifik teknisi (foto_kamera_depan, ktp, sertifikat) khusus Admin dari storage/app/private.
+     * Melayani berkas verifikasi spesifik teknisi (foto_kamera_depan, ktp, sertifikat) khusus Admin dari disk privat.
      */
-    public function berkasVerifikasi(Request $request, int $id, string $jenis): BinaryFileResponse
+    public function berkasVerifikasi(Request $request, int $id, string $jenis): Response
     {
         if (! $request->hasSession() || ! $request->session()->has('admin_id')) {
-            abort(403, 'Akses khusus Admin.');
+            return $this->structuredStorageErrorResponse($request, 403, 'FORBIDDEN', 'Akses khusus Admin.');
         }
 
         $teknisi = DB::table('teknisi')
@@ -264,7 +265,7 @@ class TeknisiVerifikasiController extends Controller
             ->first();
 
         if (! $teknisi) {
-            abort(404, 'Teknisi tidak ditemukan.');
+            return $this->structuredStorageErrorResponse($request, 404, 'TEKNISI_NOT_FOUND', 'Teknisi tidak ditemukan.');
         }
 
         $riwayatLog = DB::table('activity_log')
@@ -288,16 +289,16 @@ class TeknisiVerifikasiController extends Controller
         };
 
         if (empty($rawDocPath)) {
-            abort(404, 'Berkas verifikasi teknisi belum tersedia.');
+            return $this->structuredStorageErrorResponse($request, 404, 'DOCUMENT_NOT_FOUND', 'Berkas verifikasi teknisi belum tersedia.');
         }
 
         return $this->servePrivateVerifikasiFile($request, $id, (string) $rawDocPath);
     }
 
     /**
-     * Melayani file dokumen verifikasi teknisi dari storage/app/private.
+     * Melayani file dokumen verifikasi teknisi dari disk privat.
      */
-    public function dokumen(Request $request, int $id, ?int $index = null): BinaryFileResponse
+    public function dokumen(Request $request, int $id, ?int $index = null): Response
     {
         $isAdmin = $request->hasSession() && $request->session()->has('admin_id');
         $isOwnerTeknisi = $this->authRole($request) === 'teknisi' && $this->authUserId($request) === $id;
@@ -318,16 +319,17 @@ class TeknisiVerifikasiController extends Controller
                 ],
                 request: $request
             );
-            abort(403, 'Anda tidak memiliki izin untuk mengakses dokumen ini.');
+
+            return $this->structuredStorageErrorResponse($request, 403, 'FORBIDDEN', 'Anda tidak memiliki izin untuk mengakses dokumen ini.');
         }
 
         $teknisi = DB::table('teknisi')
-            ->select('id', 'nama', 'dokumen_verifikasi')
+            ->select('id', 'nama', 'dokumen_verifikasi', 'foto_kamera_depan', 'dokumen_ktp', 'dokumen_sertifikat')
             ->where('id', $id)
             ->first();
 
         if (! $teknisi) {
-            abort(404, 'Teknisi tidak ditemukan.');
+            return $this->structuredStorageErrorResponse($request, 404, 'TEKNISI_NOT_FOUND', 'Teknisi tidak ditemukan.');
         }
 
         $riwayatLog = DB::table('activity_log')
@@ -341,6 +343,14 @@ class TeknisiVerifikasiController extends Controller
             ->get();
 
         $dokumenList = $this->resolveTeknisiDokumenList($id, $teknisi->dokumen_verifikasi ?? null, $riwayatLog);
+        foreach ([$teknisi->dokumen_ktp ?? null, $teknisi->dokumen_sertifikat ?? null, $teknisi->foto_kamera_depan ?? null] as $colPath) {
+            if (is_string($colPath) && trim($colPath) !== '') {
+                $norm = self::normalizePrivateVerifikasiPath($colPath);
+                if (! in_array($norm, $dokumenList, true)) {
+                    $dokumenList[] = $norm;
+                }
+            }
+        }
 
         $requestedIndex = $index !== null ? $index : (int) $request->query('index', 0);
         $rawDocPath = null;
@@ -361,14 +371,14 @@ class TeknisiVerifikasiController extends Controller
         }
 
         if (empty($rawDocPath)) {
-            abort(404, 'Dokumen verifikasi teknisi belum tersedia.');
+            return $this->structuredStorageErrorResponse($request, 404, 'DOCUMENT_NOT_FOUND', 'Dokumen verifikasi teknisi belum tersedia.');
         }
 
         return $this->servePrivateVerifikasiFile($request, $id, (string) $rawDocPath);
     }
 
     /**
-     * Menyajikan file dari disk privat (S3 / storage/app/private) secara aman dengan proteksi traversal dan cek eksistensi.
+     * Menyajikan file dari disk privat (S3 / storage/app/private) secara aman dengan proteksi traversal dan penanganan error terstruktur.
      */
     private function servePrivateVerifikasiFile(Request $request, int $id, string $rawDocPath): Response
     {
@@ -387,16 +397,39 @@ class TeknisiVerifikasiController extends Controller
                 details: ['reason' => 'invalid_path_traversal'],
                 request: $request
             );
-            abort(403, 'Path dokumen tidak valid.');
+
+            return $this->structuredStorageErrorResponse($request, 403, 'INVALID_PATH', 'Path dokumen tidak valid.');
         }
 
-        $resolvedDisk = MediaStorage::resolvePrivateDiskFor($relativePath);
+        $resolved = MediaStorage::resolvePrivateDiskWithStatus($relativePath);
+        $resolvedDisk = $resolved['disk'];
+
         if ($resolvedDisk !== null && ! MediaStorage::isLocalDriver($resolvedDisk)) {
-            return MediaStorage::streamPrivateFile(
-                $resolvedDisk,
-                $relativePath,
-                $request->boolean('download')
-            );
+            try {
+                return MediaStorage::streamPrivateFile(
+                    $resolvedDisk,
+                    $relativePath,
+                    $request->boolean('download')
+                );
+            } catch (\Throwable $e) {
+                $classified = MediaStorage::classifyStorageException($e, $resolvedDisk, $relativePath);
+                Log::error('Gagal melakukan streaming dokumen verifikasi teknisi dari disk privat.', [
+                    'teknisi_id' => $id,
+                    'disk' => $resolvedDisk,
+                    'path' => $relativePath,
+                    'http_status' => $classified['status'],
+                    'error_code' => $classified['code'],
+                    'exception' => $e::class,
+                    'message' => $e->getMessage(),
+                ]);
+
+                return $this->structuredStorageErrorResponse(
+                    $request,
+                    $classified['status'],
+                    $classified['code'],
+                    $classified['message']
+                );
+            }
         }
 
         $realFilePath = $this->resolveExistingPrivateFilePath($rawDocPath, function (string $reason) use ($request, $id): void {
@@ -425,7 +458,32 @@ class TeknisiVerifikasiController extends Controller
         });
 
         if ($realFilePath === null) {
-            abort(404, 'File dokumen verifikasi tidak ditemukan di storage/app/private.');
+            if ($resolved['error'] !== null) {
+                $err = $resolved['error'];
+                Log::warning('Dokumen verifikasi teknisi gagal diakses dari disk privat.', [
+                    'teknisi_id' => $id,
+                    'disk' => $err['disk'],
+                    'path' => $relativePath,
+                    'http_status' => $err['status'],
+                    'error_code' => $err['code'],
+                    'detail' => $err['detail'],
+                ]);
+
+                return $this->structuredStorageErrorResponse($request, $err['status'], $err['code'], $err['message']);
+            }
+
+            Log::info('File dokumen verifikasi teknisi tidak ditemukan di disk privat maupun lokal.', [
+                'teknisi_id' => $id,
+                'path' => $relativePath,
+                'candidate_disks' => MediaStorage::privateDiskCandidates(),
+            ]);
+
+            return $this->structuredStorageErrorResponse(
+                $request,
+                404,
+                'STORAGE_FILE_NOT_FOUND',
+                'File dokumen verifikasi tidak ditemukan di storage privat.'
+            );
         }
 
         if ($request->boolean('download')) {
@@ -433,6 +491,19 @@ class TeknisiVerifikasiController extends Controller
         }
 
         return response()->file($realFilePath);
+    }
+
+    private function structuredStorageErrorResponse(Request $request, int $status, string $code, string $message): Response
+    {
+        if ($request->expectsJson() || $request->wantsJson() || $request->ajax()) {
+            return response()->json([
+                'success' => false,
+                'code' => $code,
+                'message' => $message,
+            ], $status);
+        }
+
+        abort($status, $message);
     }
 
     /**
@@ -580,12 +651,22 @@ class TeknisiVerifikasiController extends Controller
         $jsonRelativePath = "dokumen_teknisi_{$id}.json";
         $resolvedDisk = MediaStorage::resolvePrivateDiskFor($jsonRelativePath);
         if ($resolvedDisk !== null) {
-            $raw = Storage::disk($resolvedDisk)->get($jsonRelativePath);
-            if (is_string($raw)) {
-                $decoded = @json_decode($raw, true);
-                if (is_array($decoded)) {
-                    return $decoded;
+            try {
+                $raw = Storage::disk($resolvedDisk)->get($jsonRelativePath);
+                if (is_string($raw)) {
+                    $decoded = @json_decode($raw, true);
+                    if (is_array($decoded)) {
+                        return $decoded;
+                    }
                 }
+            } catch (\Throwable $e) {
+                Log::warning('Gagal membaca metadata JSON dokumen teknisi dari disk privat.', [
+                    'teknisi_id' => $id,
+                    'disk' => $resolvedDisk,
+                    'path' => $jsonRelativePath,
+                    'exception' => $e::class,
+                    'message' => $e->getMessage(),
+                ]);
             }
         }
 
@@ -682,26 +763,18 @@ class TeknisiVerifikasiController extends Controller
             }
         }
 
-        $jsonCandidates = [
-            storage_path("app/private/dokumen_teknisi_{$id}.json"),
-            storage_path("app/dokumen_teknisi_{$id}.json"),
-        ];
-        foreach ($jsonCandidates as $jsonDocFile) {
-            if (file_exists($jsonDocFile)) {
-                $jsonContent = @json_decode((string) @file_get_contents($jsonDocFile), true);
-                if (is_array($jsonContent)) {
-                    if (! empty($jsonContent['dokumen_verifikasi']) && is_string($jsonContent['dokumen_verifikasi'])) {
-                        $addCandidate($jsonContent['dokumen_verifikasi']);
-                    }
-                    if (! empty($jsonContent['dokumen_pendukung']) && is_string($jsonContent['dokumen_pendukung'])) {
-                        $addCandidate($jsonContent['dokumen_pendukung']);
-                    }
-                    if (! empty($jsonContent['dokumen_list']) && is_array($jsonContent['dokumen_list'])) {
-                        foreach ($jsonContent['dokumen_list'] as $d) {
-                            if (is_string($d)) {
-                                $addCandidate($d);
-                            }
-                        }
+        $jsonContent = $this->readTeknisiJsonData($id);
+        if ($jsonContent !== []) {
+            if (! empty($jsonContent['dokumen_verifikasi']) && is_string($jsonContent['dokumen_verifikasi'])) {
+                $addCandidate($jsonContent['dokumen_verifikasi']);
+            }
+            if (! empty($jsonContent['dokumen_pendukung']) && is_string($jsonContent['dokumen_pendukung'])) {
+                $addCandidate($jsonContent['dokumen_pendukung']);
+            }
+            if (! empty($jsonContent['dokumen_list']) && is_array($jsonContent['dokumen_list'])) {
+                foreach ($jsonContent['dokumen_list'] as $d) {
+                    if (is_string($d)) {
+                        $addCandidate($d);
                     }
                 }
             }
