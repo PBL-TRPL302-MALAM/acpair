@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use Carbon\Carbon;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -9,6 +10,13 @@ use Illuminate\Support\Facades\DB;
 class OrderBroadcastService
 {
     public const DEFAULT_RADIUS_KM = 10.0;
+
+    /**
+     * Toleransi waktu (menit) sebelum `orders.jadwal` agar pesanan terjadwal mulai
+     * terlihat dan dapat diterima oleh teknisi. Ubah nilai ini bila ingin memberi
+     * jeda persiapan/perjalanan sebelum jam jadwal (misal 15 atau 30 menit).
+     */
+    public const DEFAULT_SCHEDULE_LEAD_MINUTES = 0;
 
     public const ACTIVE_ORDER_STATUSES = [
         'diterima',
@@ -26,6 +34,54 @@ class OrderBroadcastService
         'selesai',
         'dibatalkan',
     ];
+
+    /**
+     * Menentukan jumlah menit toleransi sebelum waktu jadwal pesanan mulai ditampilkan.
+     */
+    public static function resolveScheduleLeadMinutes(?int $leadMinutes = null): int
+    {
+        return max(0, $leadMinutes ?? self::DEFAULT_SCHEDULE_LEAD_MINUTES);
+    }
+
+    /**
+     * Menghitung batas waktu maksimal `orders.jadwal` (dalam timezone aplikasi) agar pesanan
+     * sudah layak ditampilkan/diterima oleh teknisi pada saat ini.
+     */
+    public static function scheduleVisibilityCutoff(?int $leadMinutes = null): Carbon
+    {
+        $timezone = (string) config('app.timezone', 'Asia/Jakarta');
+
+        return Carbon::now($timezone)->addMinutes(self::resolveScheduleLeadMinutes($leadMinutes));
+    }
+
+    /**
+     * Memeriksa apakah waktu `jadwal` pesanan sudah memasuki window visibilitas/klaim teknisi.
+     */
+    public static function isOrderWithinScheduleWindow(mixed $jadwal, ?int $leadMinutes = null): bool
+    {
+        if ($jadwal === null || $jadwal === '') {
+            return true;
+        }
+
+        $timezone = (string) config('app.timezone', 'Asia/Jakarta');
+        $jadwalAt = Carbon::parse((string) $jadwal, $timezone)->setTimezone($timezone);
+
+        return $jadwalAt->lessThanOrEqualTo(self::scheduleVisibilityCutoff($leadMinutes));
+    }
+
+    /**
+     * Menerapkan filter SQL agar hanya pesanan yang `jadwal`-nya sudah memasuki window
+     * visibilitas yang muncul pada daftar pesanan tersedia atau notifikasi teknisi.
+     */
+    public static function applyScheduleVisibilityFilter(
+        Builder $query,
+        string $orderTable = 'orders',
+        ?int $leadMinutes = null
+    ): Builder {
+        $cutoff = self::scheduleVisibilityCutoff($leadMinutes)->format('Y-m-d H:i:s');
+
+        return $query->where("{$orderTable}.jadwal", '<=', $cutoff);
+    }
 
     /**
      * Memeriksa apakah status order masih mengizinkan pencatatan titik baru ke tracking_log.
@@ -555,6 +611,10 @@ class OrderBroadcastService
 
         foreach ($candidateOrders as $order) {
             if (($order->teknisi_id ?? null) !== null) {
+                continue;
+            }
+
+            if (isset($order->jadwal) && ! self::isOrderWithinScheduleWindow($order->jadwal)) {
                 continue;
             }
 

@@ -775,21 +775,29 @@ class TeknisiController extends Controller
             ? (float) $overrideLng
             : ($teknisi->longitude ?? null);
 
-        $rawPesananTersedia = ($teknisi->status_ketersediaan === 'online'
+        if (
+            $teknisi->status_ketersediaan === 'online'
             && $teknisi->status_verifikasi === 'disetujui'
-            && $jumlahProses === 0)
-            ? DB::table('orders')
+            && $jumlahProses === 0
+        ) {
+            $pesananTersediaQuery = DB::table('orders')
                 ->leftJoin('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
                 ->leftJoin('layanan', 'orders.layanan_id', '=', 'layanan.id')
                 ->leftJoin('unit_ac', 'orders.unit_ac_id', '=', 'unit_ac.id')
                 ->leftJoin('rating_ulasan', 'rating_ulasan.order_id', '=', 'orders.id')
                 ->select($orderColumns)
                 ->where('orders.status', 'menunggu_teknisi')
-                ->whereNull('orders.teknisi_id')
+                ->whereNull('orders.teknisi_id');
+
+            OrderBroadcastService::applyScheduleVisibilityFilter($pesananTersediaQuery, 'orders');
+
+            $rawPesananTersedia = $pesananTersediaQuery
                 ->orderByDesc('orders.id')
                 ->get()
-                ->map($formatOrder)
-            : collect();
+                ->map($formatOrder);
+        } else {
+            $rawPesananTersedia = collect();
+        }
 
         $pesananTersedia = OrderBroadcastService::filterAndSortOrdersForTeknisi(
             $teknisi,

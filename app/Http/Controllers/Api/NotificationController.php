@@ -229,7 +229,7 @@ class NotificationController extends Controller
             && $teknisi->status_verifikasi === 'disetujui'
             && $teknisi->status_ketersediaan === 'online'
         ) {
-            $rawPesananBaru = DB::table('orders')
+            $rawPesananBaruQuery = DB::table('orders')
                 ->leftJoin('layanan', 'orders.layanan_id', '=', 'layanan.id')
                 ->leftJoin('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
                 ->select(
@@ -238,12 +238,17 @@ class NotificationController extends Controller
                     'orders.lokasi_lat',
                     'orders.lokasi_lng',
                     'orders.alamat_detail',
+                    'orders.jadwal',
                     'orders.created_at',
                     'layanan.nama_layanan',
                     'pelanggan.nama as nama_pelanggan'
                 )
                 ->where('orders.status', 'menunggu_teknisi')
-                ->whereNull('orders.teknisi_id')
+                ->whereNull('orders.teknisi_id');
+
+            OrderBroadcastService::applyScheduleVisibilityFilter($rawPesananBaruQuery, 'orders');
+
+            $rawPesananBaru = $rawPesananBaruQuery
                 ->orderByDesc('orders.id')
                 ->get();
 

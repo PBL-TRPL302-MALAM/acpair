@@ -132,7 +132,7 @@ class OrderController extends Controller
             }
         }
 
-        $candidateOrders = DB::table('orders')
+        $candidateOrdersQuery = DB::table('orders')
             ->join('pelanggan', 'orders.pelanggan_id', '=', 'pelanggan.id')
             ->join('layanan', 'orders.layanan_id', '=', 'layanan.id')
             ->leftJoin('unit_ac', 'orders.unit_ac_id', '=', 'unit_ac.id')
@@ -161,7 +161,11 @@ class OrderController extends Controller
                 'unit_ac.kapasitas_pk'
             )
             ->where('orders.status', 'menunggu_teknisi')
-            ->whereNull('orders.teknisi_id')
+            ->whereNull('orders.teknisi_id');
+
+        OrderBroadcastService::applyScheduleVisibilityFilter($candidateOrdersQuery, 'orders');
+
+        $candidateOrders = $candidateOrdersQuery
             ->orderByDesc('orders.id')
             ->get()
             ->map(function (object $order) use ($eligibleTechnicians, $radiusKm): object {
@@ -236,7 +240,9 @@ class OrderController extends Controller
         $biayaUtama = (float) $layanan->harga;
         $biayaTambahanTotal = 0.0;
         $biayaFinal = $biayaUtama;
-        $jadwalFormatted = Carbon::parse($validated['jadwal'])->format('Y-m-d H:i:s');
+        $appTimezone = (string) config('app.timezone', 'Asia/Jakarta');
+        $jadwalAt = Carbon::parse($validated['jadwal'], $appTimezone)->setTimezone($appTimezone);
+        $jadwalFormatted = $jadwalAt->format('Y-m-d H:i:s');
         $now = now();
 
         $orderId = DB::transaction(function () use (
@@ -298,9 +304,13 @@ class OrderController extends Controller
         );
 
         $jumlahSiaga = (int) ($broadcast['jumlah_teknisi_siaga'] ?? 0);
-        $message = $jumlahSiaga > 0
-            ? "Pesanan berhasil dibuat. {$broadcast['status_pencarian']}"
-            : 'Pesanan berhasil dibuat, mencari teknisi online terdekat di sekitar Anda.';
+        if (! OrderBroadcastService::isOrderWithinScheduleWindow($jadwalFormatted)) {
+            $message = "Pesanan berhasil dibuat dan dijadwalkan untuk {$jadwalAt->format('d/m/Y H:i')} WIB. Pesanan akan disebarkan ke teknisi saat memasuki waktu jadwal.";
+        } else {
+            $message = $jumlahSiaga > 0
+                ? "Pesanan berhasil dibuat. {$broadcast['status_pencarian']}"
+                : 'Pesanan berhasil dibuat, mencari teknisi online terdekat di sekitar Anda.';
+        }
 
         return response()->json([
             'success' => true,
@@ -640,7 +650,7 @@ class OrderController extends Controller
 
         $result = DB::transaction(function () use ($id, $teknisiId, $request): string {
             $order = DB::table('orders')
-                ->select('id', 'status', 'teknisi_id')
+                ->select('id', 'status', 'teknisi_id', 'jadwal')
                 ->where('id', $id)
                 ->lockForUpdate()
                 ->first();
@@ -651,6 +661,10 @@ class OrderController extends Controller
 
             if ($order->status !== 'menunggu_teknisi' || $order->teknisi_id !== null) {
                 return 'conflict';
+            }
+
+            if (! OrderBroadcastService::isOrderWithinScheduleWindow($order->jadwal ?? null)) {
+                return 'not_yet_scheduled';
             }
 
             $hasActiveOrder = OrderBroadcastService::hasBlockingOrderForTeknisi($teknisiId, true);
@@ -699,6 +713,14 @@ class OrderController extends Controller
                 'success' => false,
                 'message' => 'Pesanan sudah diambil teknisi lain atau tidak lagi tersedia',
             ], 409);
+        }
+
+        if ($result === 'not_yet_scheduled') {
+            return response()->json([
+                'success' => false,
+                'code' => 'ORDER_SCHEDULE_NOT_STARTED',
+                'message' => 'Pesanan terjadwal ini belum memasuki waktu penyebaran dan belum dapat diterima.',
+            ], 422);
         }
 
         if ($result === 'active_order_exists') {
@@ -1307,6 +1329,15 @@ class OrderController extends Controller
                 $radiusKm,
                 $eligibleTechnicians
             );
+
+            if (! OrderBroadcastService::isOrderWithinScheduleWindow($order->jadwal ?? null)) {
+                $appTimezone = (string) config('app.timezone', 'Asia/Jakarta');
+                $jadwalLabel = Carbon::parse((string) $order->jadwal, $appTimezone)
+                    ->setTimezone($appTimezone)
+                    ->format('d/m/Y H:i');
+                $broadcast['mode_broadcast'] = 'terjadwal';
+                $broadcast['status_pencarian'] = "Pesanan dijadwalkan untuk {$jadwalLabel} WIB dan akan disebarkan ke teknisi saat memasuki waktu jadwal.";
+            }
 
             $order->broadcast_info = $broadcast;
             $order->radius_broadcast_km = $broadcast['radius_km'];
